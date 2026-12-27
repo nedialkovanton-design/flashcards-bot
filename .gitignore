@@ -2,3 +2,6 @@ venv/
 .env
 *.db
 __pycache__/
+*.pdf
+*_tests.txt
+convert_pdf.py
