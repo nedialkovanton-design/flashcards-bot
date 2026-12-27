@@ -119,7 +119,7 @@ async def use_invite(code: str, user_id: int, username: str, full_name: str) -> 
         )
         return True
 
-# --- Сферы и Колоды ---
+# --- Сферы ---
 async def get_user_spheres(user_id: int):
     p = await get_pool()
     query = """
@@ -141,6 +141,30 @@ async def create_sphere(user_id: int, title: str, icon: str):
         user_id, title, icon, share_code
     )
 
+async def update_sphere(user_id: int, sphere_id: int, title: str, icon: str):
+    p = await get_pool()
+    await p.execute(
+        "UPDATE spheres SET title = $1, icon = $2 WHERE id = $3 AND owner_id = $4",
+        title, icon, sphere_id, user_id
+    )
+
+async def delete_sphere(user_id: int, sphere_id: int):
+    p = await get_pool()
+    async with p.acquire() as conn:
+        is_owner = await conn.fetchval("SELECT 1 FROM spheres WHERE id = $1 AND owner_id = $2", sphere_id, user_id)
+        if is_owner:
+            deck_ids = [r["id"] for r in await conn.fetch("SELECT id FROM decks WHERE sphere_id = $1", sphere_id)]
+            if deck_ids:
+                await conn.execute("DELETE FROM user_progress WHERE card_id IN (SELECT id FROM cards WHERE deck_id = ANY($1::int[]))", deck_ids)
+                await conn.execute("DELETE FROM cards WHERE deck_id = ANY($1::int[])", deck_ids)
+                await conn.execute("DELETE FROM shared_access WHERE target_type = 'deck' AND target_id = ANY($1::int[])", deck_ids)
+                await conn.execute("DELETE FROM decks WHERE sphere_id = $1", sphere_id)
+            await conn.execute("DELETE FROM shared_access WHERE target_type = 'sphere' AND target_id = $1", sphere_id)
+            await conn.execute("DELETE FROM spheres WHERE id = $1", sphere_id)
+        else:
+            await conn.execute("DELETE FROM shared_access WHERE user_id = $1 AND target_type = 'sphere' AND target_id = $2", user_id, sphere_id)
+
+# --- Разделы / Колоды ---
 async def get_decks(user_id: int, sphere_id: int):
     p = await get_pool()
     if sphere_id == 0:
@@ -150,6 +174,7 @@ async def get_decks(user_id: int, sphere_id: int):
             FROM decks d
             JOIN shared_access sa ON sa.target_id = d.id AND sa.target_type = 'deck'
             WHERE sa.user_id = $1
+            ORDER BY d.id DESC
         """
         rows = await p.fetch(query, user_id)
     else:
@@ -157,6 +182,7 @@ async def get_decks(user_id: int, sphere_id: int):
             SELECT d.*, CASE WHEN d.owner_id = $1 THEN 1 ELSE 0 END as is_owner,
             (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) as total_cards
             FROM decks d WHERE d.sphere_id = $2
+            ORDER BY d.id DESC
         """
         rows = await p.fetch(query, user_id, sphere_id)
     return [dict(r) for r in rows]
@@ -169,6 +195,25 @@ async def create_deck(user_id: int, sphere_id: int, title: str):
         sphere_id, user_id, title, share_code
     )
     await p.execute("UPDATE users SET active_deck_id = $1 WHERE user_id = $2", deck_id, user_id)
+
+async def update_deck(user_id: int, deck_id: int, title: str):
+    p = await get_pool()
+    await p.execute(
+        "UPDATE decks SET title = $1 WHERE id = $2 AND owner_id = $3",
+        title, deck_id, user_id
+    )
+
+async def delete_deck(user_id: int, deck_id: int):
+    p = await get_pool()
+    async with p.acquire() as conn:
+        is_owner = await conn.fetchval("SELECT 1 FROM decks WHERE id = $1 AND owner_id = $2", deck_id, user_id)
+        if is_owner:
+            await conn.execute("DELETE FROM user_progress WHERE card_id IN (SELECT id FROM cards WHERE deck_id = $1)", deck_id)
+            await conn.execute("DELETE FROM cards WHERE deck_id = $1", deck_id)
+            await conn.execute("DELETE FROM shared_access WHERE target_type = 'deck' AND target_id = $1", deck_id)
+            await conn.execute("DELETE FROM decks WHERE id = $1", deck_id)
+        else:
+            await conn.execute("DELETE FROM shared_access WHERE user_id = $1 AND target_type = 'deck' AND target_id = $2", user_id, deck_id)
 
 async def join_by_share_code(user_id: int, code: str) -> dict:
     code = code.strip().upper()
@@ -187,7 +232,7 @@ async def join_by_share_code(user_id: int, code: str) -> dict:
     elif code.startswith("DCK-"):
         row = await p.fetchrow("SELECT id, title, owner_id FROM decks WHERE share_code = $1", code)
         if not row:
-            return {"ok": False, "error": "Раздел с таким кодом не найден"}
+            return {"ok": False, "error": "Раздел с таким кодом не найдена"}
         if row["owner_id"] == user_id:
             return {"ok": False, "error": "Это ваш собственный раздел"}
         await p.execute(
@@ -204,6 +249,29 @@ async def add_card(deck_id: int, front: str, back: str, image_file_id: str = Non
         "INSERT INTO cards (deck_id, front_text, back_text, image_file_id) VALUES ($1, $2, $3, $4)",
         deck_id, front, back, image_file_id
     )
+
+async def get_deck_cards(deck_id: int):
+    p = await get_pool()
+    rows = await p.fetch("SELECT * FROM cards WHERE deck_id = $1 ORDER BY id DESC", deck_id)
+    return [dict(r) for r in rows]
+
+async def update_card(user_id: int, card_id: int, front: str, back: str):
+    p = await get_pool()
+    await p.execute("""
+        UPDATE cards SET front_text = $1, back_text = $2
+        WHERE id = $3 AND deck_id IN (SELECT id FROM decks WHERE owner_id = $4)
+    """, front, back, card_id, user_id)
+
+async def delete_card(user_id: int, card_id: int):
+    p = await get_pool()
+    async with p.acquire() as conn:
+        is_owner = await conn.fetchval("""
+            SELECT 1 FROM cards c JOIN decks d ON c.deck_id = d.id
+            WHERE c.id = $1 AND d.owner_id = $2
+        """, card_id, user_id)
+        if is_owner:
+            await conn.execute("DELETE FROM user_progress WHERE card_id = $1", card_id)
+            await conn.execute("DELETE FROM cards WHERE id = $1", card_id)
 
 async def get_due_cards(user_id: int, deck_id: int):
     now = datetime.utcnow()

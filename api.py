@@ -9,9 +9,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from dotenv import load_dotenv
 from database import (
-    is_user_allowed, get_user_spheres, create_sphere,
-    get_decks, create_deck, add_card, get_due_cards,
-    review_card, join_by_share_code
+    is_user_allowed, get_user_spheres, create_sphere, update_sphere, delete_sphere,
+    get_decks, create_deck, update_deck, delete_deck,
+    add_card, get_deck_cards, update_card, delete_card,
+    get_due_cards, review_card, join_by_share_code
 )
 
 load_dotenv()
@@ -40,8 +41,15 @@ class DeckIn(BaseModel):
     sphere_id: int
     title: str
 
+class DeckUpdateIn(BaseModel):
+    title: str
+
 class CardIn(BaseModel):
     deck_id: int
+    front: str
+    back: str
+
+class CardUpdateIn(BaseModel):
     front: str
     back: str
 
@@ -52,6 +60,7 @@ class ReviewIn(BaseModel):
 class JoinIn(BaseModel):
     code: str
 
+# --- Сферы ---
 @app.get("/api/spheres")
 async def api_get_spheres(x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
@@ -65,6 +74,19 @@ async def api_create_sphere(data: SphereIn, x_tg_data: str = Header(None)):
     await create_sphere(uid, data.title, data.icon)
     return {"ok": True}
 
+@app.put("/api/spheres/{sphere_id}")
+async def api_update_sphere(sphere_id: int, data: SphereIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await update_sphere(uid, sphere_id, data.title, data.icon)
+    return {"ok": True}
+
+@app.delete("/api/spheres/{sphere_id}")
+async def api_delete_sphere(sphere_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await delete_sphere(uid, sphere_id)
+    return {"ok": True}
+
+# --- Разделы ---
 @app.get("/api/decks/{sphere_id}")
 async def api_get_decks(sphere_id: int, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
@@ -76,12 +98,43 @@ async def api_create_deck(data: DeckIn, x_tg_data: str = Header(None)):
     await create_deck(uid, data.sphere_id, data.title)
     return {"ok": True}
 
+@app.put("/api/decks/{deck_id}")
+async def api_update_deck(deck_id: int, data: DeckUpdateIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await update_deck(uid, deck_id, data.title)
+    return {"ok": True}
+
+@app.delete("/api/decks/{deck_id}")
+async def api_delete_deck(deck_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await delete_deck(uid, deck_id)
+    return {"ok": True}
+
+# --- Карточки ---
+@app.get("/api/cards/{deck_id}")
+async def api_get_deck_cards(deck_id: int, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    return await get_deck_cards(deck_id)
+
 @app.post("/api/cards")
 async def api_add_card(data: CardIn, x_tg_data: str = Header(None)):
     verify_telegram_user(x_tg_data)
     await add_card(data.deck_id, data.front, data.back)
     return {"ok": True}
 
+@app.put("/api/cards/{card_id}")
+async def api_update_card(card_id: int, data: CardUpdateIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await update_card(uid, card_id, data.front, data.back)
+    return {"ok": True}
+
+@app.delete("/api/cards/{card_id}")
+async def api_delete_card(card_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await delete_card(uid, card_id)
+    return {"ok": True}
+
+# --- Обучение и Шеринг ---
 @app.get("/api/study/{deck_id}")
 async def api_study(deck_id: int, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
@@ -106,7 +159,8 @@ async def api_get_image(file_id: str):
         img = await client.get(f"https://telegram.org{BOT_TOKEN}/{file_path}")
         return Response(content=img.content, media_type="image/jpeg")
 
-app.mount("/", StaticFiles(directory="static", html=True), name="static")
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+app.mount("/", StaticFiles(directory="static", html=True), name="static")

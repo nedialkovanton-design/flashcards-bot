@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-    <title>Flashcards</title>
+    <title>Synapse Flashcards</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <style>
         :root {
@@ -13,6 +13,7 @@
             --hint: var(--tg-theme-hint-color, #71717a);
             --btn: var(--tg-theme-button-color, #2563eb);
             --btn-text: var(--tg-theme-button-text-color, #ffffff);
+            --danger: #ef4444;
         }
         * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
         body { background: var(--bg); color: var(--text); margin: 0; padding: 16px; }
@@ -30,23 +31,47 @@
         }
         .btn:disabled { opacity: 0.6; cursor: not-allowed; }
         .btn-sec { background: var(--sec-bg); color: var(--text); }
+        .btn-danger { background: rgba(239, 68, 68, 0.12); color: var(--danger); }
         input, textarea, select {
             width: 100%; padding: 12px; border-radius: 12px; border: 1px solid rgba(128,128,128,0.2);
             background: var(--sec-bg); color: var(--text); font-size: 15px; margin-bottom: 10px;
         }
         .hidden { display: none !important; }
         .flashcard {
-            background: var(--sec-bg); border-radius: 20px; padding: 24px; min-height: 260px;
+            background: var(--sec-bg); border-radius: 20px; padding: 24px; min-height: 240px;
             display: flex; flex-direction: column; justify-content: center; align-items: center;
-            text-align: center; margin: 16px 0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);
+            text-align: center; margin: 14px 0; box-shadow: 0 4px 15px rgba(0,0,0,0.05);
         }
         .flashcard img { max-width: 100%; max-height: 200px; border-radius: 12px; margin-bottom: 12px; }
         .front-text { font-size: 20px; font-weight: 600; white-space: pre-wrap; }
         .back-text { font-size: 17px; margin-top: 16px; padding-top: 16px; border-top: 1px solid rgba(128,128,128,0.2); width: 100%; white-space: pre-wrap; }
         .rate-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
         .rate-btn { padding: 12px 4px; border-radius: 12px; border: none; font-weight: 600; color: #fff; cursor: pointer; font-size: 13px; }
-        .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+        .top-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; gap: 8px; }
         .back-link { color: var(--btn); font-weight: 500; cursor: pointer; font-size: 15px; }
+        .icon-btn {
+            background: var(--sec-bg); border: none; border-radius: 8px; padding: 6px 10px;
+            cursor: pointer; font-size: 14px; color: var(--text);
+        }
+        /* Переключатель вкладок внутри раздела */
+        .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; background: var(--sec-bg); padding: 4px; border-radius: 12px; }
+        .tab { padding: 8px; text-align: center; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer; color: var(--hint); }
+        .tab.active { background: var(--bg); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+        /* Список карточек */
+        .manage-card {
+            background: var(--sec-bg); border-radius: 14px; padding: 12px 14px; margin-bottom: 10px;
+        }
+        .manage-card-front { font-weight: 600; font-size: 15px; margin-bottom: 4px; }
+        .manage-card-back { font-size: 13px; color: var(--hint); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+        .manage-actions { display: flex; gap: 8px; margin-top: 10px; }
+        /* Модальное окно */
+        .modal-backdrop {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.55); display: flex;
+            align-items: center; justify-content: center; padding: 16px; z-index: 100;
+        }
+        .modal {
+            background: var(--bg); border-radius: 18px; padding: 18px; width: 100%; max-width: 420px;
+        }
     </style>
 </head>
 <body>
@@ -55,7 +80,7 @@
     <div id="view-spheres">
         <h2>Мои сферы знаний</h2>
         <div id="spheres-list"></div>
-        <div class="card-item" onclick="openDecks(0, 'Подключенные разделы', '', false)">
+        <div class="card-item" onclick="openDecks(0, 'Подключенные разделы', '', false, '', '')">
             <span>🔗 Подключенные разделы</span>
             <span class="badge">Чужие</span>
         </div>
@@ -83,7 +108,11 @@
     <div id="view-decks" class="hidden">
         <div class="top-bar">
             <span class="back-link" onclick="showSpheres()">← Сферы</span>
-            <span id="sphere-share-badge" class="badge" onclick="copyShareCode()"></span>
+            <div style="display:flex; gap:6px; align-items:center;">
+                <span id="sphere-share-badge" class="badge" onclick="copyShareCode()"></span>
+                <button id="btn-edit-sphere" class="icon-btn" onclick="openEditSphereModal()">✏️</button>
+                <button id="btn-del-sphere" class="icon-btn" onclick="confirmDeleteSphere()">🗑️</button>
+            </div>
         </div>
         <h2 id="current-sphere-title"></h2>
         <div id="decks-list"></div>
@@ -97,43 +126,98 @@
         </div>
     </div>
 
-    <!-- ЭКРАН 3: УЧЁБА И ДОБАВЛЕНИЕ КАРТОЧЕК -->
+    <!-- ЭКРАН 3: УЧЁБА И УПРАВЛЕНИЕ КАРТОЧКАМИ -->
     <div id="view-study" class="hidden">
         <div class="top-bar">
             <span class="back-link" onclick="backToDecks()">← Разделы</span>
-            <span id="deck-share-badge" class="badge" onclick="copyDeckCode()"></span>
+            <div style="display:flex; gap:6px; align-items:center;">
+                <span id="deck-share-badge" class="badge" onclick="copyDeckCode()"></span>
+                <button id="btn-edit-deck" class="icon-btn" onclick="openEditDeckModal()">✏️</button>
+                <button id="btn-del-deck" class="icon-btn" onclick="confirmDeleteDeck()">🗑️</button>
+            </div>
         </div>
         <h2 id="current-deck-title"></h2>
 
-        <div id="study-area">
-            <div class="flashcard" onclick="revealCard()">
-                <img id="card-img" class="hidden" src="">
-                <div id="card-front" class="front-text"></div>
-                <div id="card-back" class="back-text hidden"></div>
+        <div class="tabs">
+            <div id="tab-learn" class="tab active" onclick="switchDeckTab('learn')">Учить</div>
+            <div id="tab-manage" class="tab" onclick="switchDeckTab('manage')">Все карточки (<span id="cards-count-tab">0</span>)</div>
+        </div>
+
+        <!-- ВКЛАДКА 1: ТРЕНИРОВКА -->
+        <div id="panel-learn">
+            <div id="study-area">
+                <div class="flashcard" onclick="revealCard()">
+                    <img id="card-img" class="hidden" src="">
+                    <div id="card-front" class="front-text"></div>
+                    <div id="card-back" class="back-text hidden"></div>
+                </div>
+                <button id="reveal-btn" class="btn" onclick="revealCard()">Показать ответ</button>
+                <div id="rate-buttons" class="rate-grid hidden">
+                    <button class="rate-btn" style="background:#ef4444" onclick="sendReview(1)">Забыл</button>
+                    <button class="rate-btn" style="background:#f59e0b" onclick="sendReview(3)">Сложно</button>
+                    <button class="rate-btn" style="background:#3b82f6" onclick="sendReview(4)">Хорошо</button>
+                    <button class="rate-btn" style="background:#10b981" onclick="sendReview(5)">Легко</button>
+                </div>
             </div>
-            <button id="reveal-btn" class="btn" onclick="revealCard()">Показать ответ</button>
-            <div id="rate-buttons" class="rate-grid hidden">
-                <button class="rate-btn" style="background:#ef4444" onclick="sendReview(1)">Забыл</button>
-                <button class="rate-btn" style="background:#f59e0b" onclick="sendReview(3)">Сложно</button>
-                <button class="rate-btn" style="background:#3b82f6" onclick="sendReview(4)">Хорошо</button>
-                <button class="rate-btn" style="background:#10b981" onclick="sendReview(5)">Легко</button>
+
+            <div id="empty-study" class="hidden" style="text-align:center; padding: 30px 0; color: var(--hint);">
+                🎉 На сегодня все карточки в этом разделе повторены!
+            </div>
+
+            <div id="add-card-section" style="margin-top:20px; border-top:1px solid rgba(128,128,128,0.2); padding-top:14px;">
+                <button class="btn btn-sec" onclick="toggleBox('new-card-box')">+ Добавить карточку текстом</button>
+                <div id="new-card-box" class="hidden" style="margin-top:12px;">
+                    <textarea id="card-front-in" rows="2" placeholder="Вопрос / Термин"></textarea>
+                    <textarea id="card-back-in" rows="3" placeholder="Ответ / Перевод / Протокол"></textarea>
+                    <button id="btn-add-card" class="btn" onclick="addCard()">Сохранить карточку</button>
+                    <p style="font-size:12px; color:var(--hint); text-align:center;">
+                        Совет: чтобы добавить фото, отправьте его в чат бота с подписью <b>Вопрос | Ответ</b>.
+                    </p>
+                </div>
             </div>
         </div>
 
-        <div id="empty-study" class="hidden" style="text-align:center; padding: 30px 0; color: var(--hint);">
-            🎉 На сегодня все карточки в этом разделе повторены!
+        <!-- ВКЛАДКА 2: СПИСОК И РЕДАКТИРОВАНИЕ КАРТОЧЕК -->
+        <div id="panel-manage" class="hidden">
+            <input id="search-cards" placeholder="🔍 Поиск по карточкам раздела..." oninput="renderAllCards()">
+            <div id="all-cards-list"></div>
         </div>
+    </div>
 
-        <div id="add-card-section" style="margin-top:24px; border-top:1px solid rgba(128,128,128,0.2); padding-top:16px;">
-            <button class="btn btn-sec" onclick="toggleBox('new-card-box')">+ Добавить карточку текстом</button>
-            <div id="new-card-box" class="hidden" style="margin-top:12px;">
-                <textarea id="card-front-in" rows="2" placeholder="Вопрос / Термин"></textarea>
-                <textarea id="card-back-in" rows="3" placeholder="Ответ / Перевод / Протокол"></textarea>
-                <button id="btn-add-card" class="btn" onclick="addCard()">Сохранить карточку</button>
-                <p style="font-size:12px; color:var(--hint); text-align:center;">
-                    Совет: чтобы добавить карточку с картинкой, просто отправьте фото в чат бота с подписью <b>Вопрос | Ответ</b>.
-                </p>
-            </div>
+    <!-- МОДАЛКА РЕДАКТИРОВАНИЯ СФЕРЫ -->
+    <div id="modal-sphere" class="modal-backdrop hidden">
+        <div class="modal">
+            <h2>Редактировать сферу</h2>
+            <select id="edit-sphere-icon">
+                <option value="🩺">🩺 Медицина / Акушерство</option>
+                <option value="🧬">🧬 Гинекология / Наука</option>
+                <option value="🇬🇧">🇬🇧 Иностранный язык</option>
+                <option value="📚">📚 Общее</option>
+            </select>
+            <input id="edit-sphere-title" placeholder="Название сферы">
+            <button class="btn" onclick="saveSphereEdit()">Сохранить</button>
+            <button class="btn btn-sec" onclick="closeModal('modal-sphere')">Отмена</button>
+        </div>
+    </div>
+
+    <!-- МОДАЛКА РЕДАКТИРОВАНИЯ РАЗДЕЛА -->
+    <div id="modal-deck" class="modal-backdrop hidden">
+        <div class="modal">
+            <h2>Переименовать раздел</h2>
+            <input id="edit-deck-title" placeholder="Название раздела">
+            <button class="btn" onclick="saveDeckEdit()">Сохранить</button>
+            <button class="btn btn-sec" onclick="closeModal('modal-deck')">Отмена</button>
+        </div>
+    </div>
+
+    <!-- МОДАЛКА РЕДАКТИРОВАНИЯ КАРТОЧКИ -->
+    <div id="modal-card" class="modal-backdrop hidden">
+        <div class="modal">
+            <h2>Редактировать карточку</h2>
+            <textarea id="edit-card-front" rows="3" placeholder="Вопрос / Термин"></textarea>
+            <textarea id="edit-card-back" rows="4" placeholder="Ответ / Перевод"></textarea>
+            <button class="btn" onclick="saveCardEdit()">Сохранить изменения</button>
+            <button class="btn btn-sec" onclick="closeModal('modal-card')">Отмена</button>
         </div>
     </div>
 
@@ -141,21 +225,16 @@
     const tg = window.Telegram.WebApp;
     tg.ready();
     tg.expand();
-    
-    // Умная обертка для запросов, которая покажет ошибку, если она возникнет
+
     async function apiRequest(url, method = "GET", body = null) {
-        const headers = { 
-            "Content-Type": "application/json", 
-            "X-Tg-Data": tg.initData || "" 
-        };
+        const headers = { "Content-Type": "application/json", "X-Tg-Data": tg.initData || "" };
         const options = { method, headers };
         if (body) options.body = JSON.stringify(body);
-        
         try {
             const res = await fetch(url, options);
             if (!res.ok) {
                 const errText = await res.text();
-                tg.showAlert(`Ошибка сервера (${res.status}): ${errText}`);
+                tg.showAlert(`Ошибка (${res.status}): ${errText}`);
                 return null;
             }
             return await res.json();
@@ -165,19 +244,23 @@
         }
     }
 
-    let curSphere = { id: null, title: "", code: "", isOwner: true };
+    let curSphere = { id: null, rawTitle: "", icon: "", code: "", isOwner: true };
     let curDeck = { id: null, title: "", code: "", isOwner: true };
     let studyQueue = [];
+    let allDeckCards = [];
     let currentCard = null;
+    let editingCardId = null;
 
     function toggleBox(id) { document.getElementById(id).classList.toggle("hidden"); }
+    function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
 
+    // --- СФЕРЫ ---
     async function loadSpheres() {
         const spheres = await apiRequest("/api/spheres");
         if (!spheres) return;
         const list = document.getElementById("spheres-list");
         list.innerHTML = spheres.map(s => `
-            <div class="card-item" onclick="openDecks(${s.id}, '${s.icon} ${s.title}', '${s.share_code}', ${s.is_owner})">
+            <div class="card-item" onclick='openDecks(${s.id}, ${JSON.stringify(s.title)}, ${JSON.stringify(s.icon)}, "${s.share_code}", ${s.is_owner})'>
                 <span>${s.icon} ${s.title}</span>
                 <span class="badge">${s.is_owner ? 'Моя' : 'Общая'}</span>
             </div>
@@ -188,23 +271,46 @@
         const titleInput = document.getElementById("sphere-title");
         const title = titleInput.value.trim();
         const icon = document.getElementById("sphere-icon").value;
-        if (!title) {
-            tg.showAlert("Введите название сферы!");
-            return;
-        }
+        if (!title) return;
         const btn = document.getElementById("btn-create-sphere");
         btn.disabled = true;
-        btn.innerText = "Создаем...";
-        
         const res = await apiRequest("/api/spheres", "POST", { title, icon });
         btn.disabled = false;
-        btn.innerText = "Создать";
-        
         if (res && res.ok) {
             titleInput.value = "";
             toggleBox("new-sphere-box");
             loadSpheres();
         }
+    }
+
+    function openEditSphereModal() {
+        document.getElementById("edit-sphere-title").value = curSphere.rawTitle;
+        document.getElementById("edit-sphere-icon").value = curSphere.icon;
+        document.getElementById("modal-sphere").classList.remove("hidden");
+    }
+
+    async function saveSphereEdit() {
+        const title = document.getElementById("edit-sphere-title").value.trim();
+        const icon = document.getElementById("edit-sphere-icon").value;
+        if (!title) return;
+        const res = await apiRequest(`/api/spheres/${curSphere.id}`, "PUT", { title, icon });
+        if (res && res.ok) {
+            curSphere.rawTitle = title;
+            curSphere.icon = icon;
+            document.getElementById("current-sphere-title").innerText = `${icon} ${title}`;
+            closeModal("modal-sphere");
+        }
+    }
+
+    function confirmDeleteSphere() {
+        const msg = curSphere.isOwner
+            ? `Удалить сферу «${curSphere.rawTitle}» вместе со всеми разделами и карточками?`
+            : `Отключить общую сферу «${curSphere.rawTitle}»?`;
+        tg.showConfirm(msg, async (ok) => {
+            if (!ok) return;
+            const res = await apiRequest(`/api/spheres/${curSphere.id}`, "DELETE");
+            if (res && res.ok) showSpheres();
+        });
     }
 
     async function joinByCode() {
@@ -227,23 +333,27 @@
         loadSpheres();
     }
 
-    async function openDecks(id, title, code, isOwner) {
-        curSphere = { id, title, code, isOwner };
+    // --- РАЗДЕЛЫ ---
+    async function openDecks(id, rawTitle, icon, code, isOwner) {
+        curSphere = { id, rawTitle, icon, code, isOwner: Boolean(isOwner) };
         document.getElementById("view-spheres").classList.add("hidden");
         document.getElementById("view-study").classList.add("hidden");
         document.getElementById("view-decks").classList.remove("hidden");
-        document.getElementById("current-sphere-title").innerText = title;
+        document.getElementById("current-sphere-title").innerText = icon ? `${icon} ${rawTitle}` : rawTitle;
 
         const badge = document.getElementById("sphere-share-badge");
         if (code) { badge.innerText = "Код: " + code; badge.classList.remove("hidden"); }
         else { badge.classList.add("hidden"); }
 
-        document.getElementById("owner-deck-controls").classList.toggle("hidden", !isOwner);
+        // Кнопки редактирования/удаления сферы (скрываем для виртуальной папки id=0)
+        document.getElementById("btn-edit-sphere").classList.toggle("hidden", !curSphere.isOwner || id === 0);
+        document.getElementById("btn-del-sphere").classList.toggle("hidden", id === 0);
+        document.getElementById("owner-deck-controls").classList.toggle("hidden", !curSphere.isOwner);
 
         const decks = await apiRequest(`/api/decks/${id}`);
         if (!decks) return;
         document.getElementById("decks-list").innerHTML = decks.map(d => `
-            <div class="card-item" onclick="openStudy(${d.id}, '${d.title}', '${d.share_code}', ${d.is_owner})">
+            <div class="card-item" onclick='openStudy(${d.id}, ${JSON.stringify(d.title)}, "${d.share_code}", ${d.is_owner})'>
                 <span>🗂 ${d.title}</span>
                 <span class="badge">${d.total_cards} карт.</span>
             </div>
@@ -251,7 +361,7 @@
     }
 
     function backToDecks() {
-        openDecks(curSphere.id, curSphere.title, curSphere.code, curSphere.isOwner);
+        openDecks(curSphere.id, curSphere.rawTitle, curSphere.icon, curSphere.code, curSphere.isOwner);
     }
 
     async function createDeck() {
@@ -260,10 +370,8 @@
         if (!title) return;
         const btn = document.getElementById("btn-create-deck");
         btn.disabled = true;
-        
         const res = await apiRequest("/api/decks", "POST", { sphere_id: curSphere.id, title });
         btn.disabled = false;
-        
         if (res && res.ok) {
             titleInput.value = "";
             toggleBox("new-deck-box");
@@ -271,18 +379,121 @@
         }
     }
 
+    function openEditDeckModal() {
+        document.getElementById("edit-deck-title").value = curDeck.title;
+        document.getElementById("modal-deck").classList.remove("hidden");
+    }
+
+    async function saveDeckEdit() {
+        const title = document.getElementById("edit-deck-title").value.trim();
+        if (!title) return;
+        const res = await apiRequest(`/api/decks/${curDeck.id}`, "PUT", { title });
+        if (res && res.ok) {
+            curDeck.title = title;
+            document.getElementById("current-deck-title").innerText = title;
+            closeModal("modal-deck");
+        }
+    }
+
+    function confirmDeleteDeck() {
+        const msg = curDeck.isOwner
+            ? `Удалить раздел «${curDeck.title}» и все карточки в нём?`
+            : `Отписаться от раздела «${curDeck.title}»?`;
+        tg.showConfirm(msg, async (ok) => {
+            if (!ok) return;
+            const res = await apiRequest(`/api/decks/${curDeck.id}`, "DELETE");
+            if (res && res.ok) backToDecks();
+        });
+    }
+
+    // --- УЧЁБА И УПРАВЛЕНИЕ КАРТОЧКАМИ ---
     async function openStudy(id, title, code, isOwner) {
-        curDeck = { id, title, code, isOwner };
+        curDeck = { id, title, code, isOwner: Boolean(isOwner) };
         document.getElementById("view-decks").classList.add("hidden");
         document.getElementById("view-study").classList.remove("hidden");
         document.getElementById("current-deck-title").innerText = title;
         document.getElementById("deck-share-badge").innerText = "Код: " + code;
-        document.getElementById("add-card-section").classList.toggle("hidden", !isOwner);
 
-        const queue = await apiRequest(`/api/study/${id}`);
-        if (!queue) return;
-        studyQueue = queue;
-        nextCard();
+        document.getElementById("btn-edit-deck").classList.toggle("hidden", !curDeck.isOwner);
+        document.getElementById("add-card-section").classList.toggle("hidden", !curDeck.isOwner);
+
+        switchDeckTab("learn");
+        await refreshDeckData();
+    }
+
+    async function refreshDeckData() {
+        const [queue, allCards] = await Promise.all([
+            apiRequest(`/api/study/${curDeck.id}`),
+            apiRequest(`/api/cards/${curDeck.id}`)
+        ]);
+        if (queue) {
+            studyQueue = queue;
+            nextCard();
+        }
+        if (allCards) {
+            allDeckCards = allCards;
+            document.getElementById("cards-count-tab").innerText = allCards.length;
+            renderAllCards();
+        }
+    }
+
+    function switchDeckTab(tab) {
+        const isLearn = tab === "learn";
+        document.getElementById("tab-learn").classList.toggle("active", isLearn);
+        document.getElementById("tab-manage").classList.toggle("active", !isLearn);
+        document.getElementById("panel-learn").classList.toggle("hidden", !isLearn);
+        document.getElementById("panel-manage").classList.toggle("hidden", isLearn);
+    }
+
+    function renderAllCards() {
+        const query = document.getElementById("search-cards").value.toLowerCase().trim();
+        const filtered = allDeckCards.filter(c =>
+            c.front_text.toLowerCase().includes(query) || c.back_text.toLowerCase().includes(query)
+        );
+        const container = document.getElementById("all-cards-list");
+        if (filtered.length === 0) {
+            container.innerHTML = "<p style='color:var(--hint); text-align:center;'>Карточек не найдено</p>";
+            return;
+        }
+        container.innerHTML = filtered.map(c => `
+            <div class="manage-card">
+                <div class="manage-card-front">${c.image_file_id ? '🖼 ' : ''}${escapeHtml(c.front_text)}</div>
+                <div class="manage-card-back">${escapeHtml(c.back_text)}</div>
+                ${curDeck.isOwner ? `
+                <div class="manage-actions">
+                    <button class="icon-btn" onclick="openEditCardModal(${c.id})">✏️ Изменить</button>
+                    <button class="icon-btn" style="color:var(--danger)" onclick="confirmDeleteCard(${c.id})">🗑️ Удалить</button>
+                </div>` : ''}
+            </div>
+        `).join("");
+    }
+
+    function openEditCardModal(cardId) {
+        const card = allDeckCards.find(c => c.id === cardId);
+        if (!card) return;
+        editingCardId = cardId;
+        document.getElementById("edit-card-front").value = card.front_text;
+        document.getElementById("edit-card-back").value = card.back_text;
+        document.getElementById("modal-card").classList.remove("hidden");
+    }
+
+    async function saveCardEdit() {
+        const front = document.getElementById("edit-card-front").value.trim();
+        const back = document.getElementById("edit-card-back").value.trim();
+        if (!front || !back) return;
+        const res = await apiRequest(`/api/cards/${editingCardId}`, "PUT", { front, back });
+        if (res && res.ok) {
+            closeModal("modal-card");
+            await refreshDeckData();
+        }
+    }
+
+    function confirmDeleteCard(cardId) {
+        tg.showConfirm("Удалить эту карточку навсегда?", async (ok) => {
+            if (!ok) return;
+            const res = await apiRequest(`/api/cards/${cardId}`, "DELETE");
+            if (res && res.ok) await refreshDeckData();
+        });
     }
 
     function nextCard() {
@@ -326,19 +537,20 @@
         const front = frontIn.value.trim();
         const back = backIn.value.trim();
         if (!front || !back) return;
-        
         const btn = document.getElementById("btn-add-card");
         btn.disabled = true;
         const res = await apiRequest("/api/cards", "POST", { deck_id: curDeck.id, front, back });
         btn.disabled = false;
-        
         if (res && res.ok) {
             frontIn.value = "";
             backIn.value = "";
             toggleBox("new-card-box");
-            tg.showAlert("Карточка добавлена!");
-            openStudy(curDeck.id, curDeck.title, curDeck.code, curDeck.isOwner);
+            await refreshDeckData();
         }
+    }
+
+    function escapeHtml(str) {
+        return str.replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
     }
 
     function copyShareCode() { navigator.clipboard.writeText(curSphere.code); tg.showAlert("Код сферы скопирован: " + curSphere.code); }
