@@ -11,8 +11,9 @@ from dotenv import load_dotenv
 from database import (
     is_user_allowed, get_user_spheres, create_sphere, update_sphere, delete_sphere,
     get_decks, create_deck, update_deck, delete_deck,
-    add_card, get_deck_cards, update_card, delete_card,
-    get_due_cards, review_card, join_by_share_code, add_cards_bulk
+    add_card, add_cards_bulk, get_deck_cards, update_card, delete_card,
+    get_due_cards, review_card, join_by_share_code,
+    get_deck_quizzes, add_quiz, add_quizzes_bulk, delete_quiz
 )
 
 load_dotenv()
@@ -49,9 +50,24 @@ class CardIn(BaseModel):
     front: str
     back: str
 
+class BulkCardsIn(BaseModel):
+    deck_id: int
+    cards: list[dict]
+
 class CardUpdateIn(BaseModel):
     front: str
     back: str
+
+class QuizIn(BaseModel):
+    deck_id: int
+    question: str
+    options: list[str]
+    correct: list[int]
+    explanation: str = ""
+
+class BulkQuizIn(BaseModel):
+    deck_id: int
+    quizzes: list[dict]
 
 class ReviewIn(BaseModel):
     card_id: int
@@ -122,10 +138,6 @@ async def api_add_card(data: CardIn, x_tg_data: str = Header(None)):
     await add_card(data.deck_id, data.front, data.back)
     return {"ok": True}
 
-class BulkCardsIn(BaseModel):
-    deck_id: int
-    cards: list[dict]
-
 @app.post("/api/cards/bulk")
 async def api_add_cards_bulk(data: BulkCardsIn, x_tg_data: str = Header(None)):
     verify_telegram_user(x_tg_data)
@@ -133,7 +145,6 @@ async def api_add_cards_bulk(data: BulkCardsIn, x_tg_data: str = Header(None)):
     if items:
         await add_cards_bulk(data.deck_id, items)
     return {"ok": True, "count": len(items)}
-
 
 @app.put("/api/cards/{card_id}")
 async def api_update_card(card_id: int, data: CardUpdateIn, x_tg_data: str = Header(None)):
@@ -145,6 +156,45 @@ async def api_update_card(card_id: int, data: CardUpdateIn, x_tg_data: str = Hea
 async def api_delete_card(card_id: int, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
     await delete_card(uid, card_id)
+    return {"ok": True}
+
+# --- Тесты ---
+@app.get("/api/quizzes/{deck_id}")
+async def api_get_quizzes(deck_id: int, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    return await get_deck_quizzes(deck_id)
+
+@app.post("/api/quizzes")
+async def api_add_quiz(data: QuizIn, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    await add_quiz(
+        data.deck_id, data.question,
+        json.dumps(data.options, ensure_ascii=False),
+        json.dumps(data.correct),
+        data.explanation
+    )
+    return {"ok": True}
+
+@app.post("/api/quizzes/bulk")
+async def api_add_quizzes_bulk(data: BulkQuizIn, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    items = [
+        (
+            q["question"].strip(),
+            json.dumps(q["options"], ensure_ascii=False),
+            json.dumps(q["correct"]),
+            q.get("explanation", "").strip()
+        )
+        for q in data.quizzes if q.get("question") and q.get("options") and q.get("correct")
+    ]
+    if items:
+        await add_quizzes_bulk(data.deck_id, items)
+    return {"ok": True, "count": len(items)}
+
+@app.delete("/api/quizzes/{quiz_id}")
+async def api_delete_quiz(quiz_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await delete_quiz(uid, quiz_id)
     return {"ok": True}
 
 # --- Обучение и Шеринг ---

@@ -58,7 +58,16 @@
             cursor: pointer; font-size: 14px; color: var(--text);
         }
         /* Переключатель вкладок внутри раздела */
-        .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; background: var(--sec-bg); padding: 4px; border-radius: 12px; }
+
+        .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 14px; background: var(--sec-bg); padding: 4px; border-radius: 12px; }
+        .quiz-opt {
+           background: var(--bg); border: 2px solid rgba(128,128,128,0.2); border-radius: 12px;
+          padding: 12px 14px; margin-bottom: 8px; cursor: pointer; text-align: left; font-size: 15px; transition: 0.15s;
+        }
+        .quiz-opt.selected { border-color: var(--btn); background: rgba(37, 99, 235, 0.08); }
+        .quiz-opt.correct { border-color: #10b981; background: rgba(16, 185, 129, 0.15); font-weight: 600; }
+        .quiz-opt.wrong { border-color: #ef4444; background: rgba(239, 68, 68, 0.15); }
+        .quiz-expl { background: var(--bg); border-left: 3px solid var(--btn); padding: 10px 12px; border-radius: 8px; margin-top: 12px; font-size: 14px; text-align: left; }
         .tab { padding: 8px; text-align: center; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer; color: var(--hint); }
         .tab.active { background: var(--bg); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
         /* Список карточек */
@@ -149,7 +158,8 @@
 
         <div class="tabs">
             <div id="tab-learn" class="tab active" onclick="switchDeckTab('learn')">Учить</div>
-            <div id="tab-manage" class="tab" onclick="switchDeckTab('manage')">Все карточки (<span id="cards-count-tab">0</span>)</div>
+            <div id="tab-quiz" class="tab" onclick="switchDeckTab('quiz')">Тесты (<span id="quiz-count-tab">0</span>)</div>
+            <div id="tab-manage" class="tab" onclick="switchDeckTab('manage')">Карточки (<span id="cards-count-tab">0</span>)</div>
         </div>
 
         <!-- ВКЛАДКА 1: ТРЕНИРОВКА -->
@@ -191,6 +201,52 @@
             <input id="search-cards" placeholder="🔍 Поиск по карточкам раздела..." oninput="renderAllCards()">
             <div id="all-cards-list"></div>
         </div>
+                <!-- ВКЛАДКА 3: ТЕСТЫ -->
+        <div id="panel-quiz" class="hidden">
+            <div id="quiz-start-box">
+                <button id="btn-start-quiz" class="btn" onclick="startQuizSession()">▶ Начать тест</button>
+                <p id="quiz-empty-msg" class="hidden" style="text-align:center; color:var(--hint); margin:20px 0;">В этом разделе пока нет тестовых вопросов.</p>
+            </div>
+
+            <div id="quiz-run-box" class="hidden">
+                <div style="display:flex; justify-content:space-between; font-size:13px; color:var(--hint); margin-bottom:8px;">
+                    <span id="quiz-progress">Вопрос 1 из 5</span>
+                    <span id="quiz-multi-hint" class="hidden">Несколько вариантов</span>
+                </div>
+                <div class="flashcard" style="align-items:stretch; min-height:auto; padding:18px;">
+                    <div id="quiz-question" style="font-size:17px; font-weight:600; margin-bottom:14px; text-align:left;"></div>
+                    <div id="quiz-options"></div>
+                    <div id="quiz-explanation" class="quiz-expl hidden"></div>
+                </div>
+                <button id="btn-check-quiz" class="btn" onclick="checkQuizAnswer()">Ответить</button>
+                <button id="btn-next-quiz" class="btn hidden" onclick="nextQuizQuestion()">Следующий вопрос →</button>
+            </div>
+
+            <div id="quiz-result-box" class="hidden" style="text-align:center; padding:24px 0;">
+                <h2 id="quiz-score-title"></h2>
+                <p id="quiz-score-sub" style="color:var(--hint);"></p>
+                <button class="btn" onclick="startQuizSession()">Пройти заново</button>
+            </div>
+
+            <div id="add-quiz-section" style="margin-top:24px; border-top:1px solid rgba(128,128,128,0.2); padding-top:14px;">
+                <button class="btn btn-sec" onclick="toggleBox('new-quiz-box')">+ Добавить один вопрос</button>
+                <div id="new-quiz-box" class="hidden" style="margin-top:12px;">
+                    <textarea id="q-text-in" rows="2" placeholder="Текст вопроса"></textarea>
+                    <textarea id="q-opts-in" rows="4" placeholder="Варианты (верный отметьте * в начале):&#10;*Вариант 1&#10;Вариант 2"></textarea>
+                    <textarea id="q-expl-in" rows="2" placeholder="Пояснение (необязательно)"></textarea>
+                    <button class="btn" onclick="addSingleQuiz()">Сохранить вопрос</button>
+                </div>
+
+                <button class="btn btn-sec" onclick="toggleBox('bulk-quiz-box')">📥 Импорт тестов списком</button>
+                <div id="bulk-quiz-box" class="hidden" style="margin-top:12px;">
+                    <textarea id="bulk-quiz-in" rows="7" placeholder="Вставьте содержимое из obgyn_tests.txt или general_tests.txt"></textarea>
+                    <button id="btn-bulk-quiz" class="btn" onclick="bulkAddQuizzes()">Загрузить тесты</button>
+                </div>
+
+                <div id="manage-quizzes-list" style="margin-top:16px;"></div>
+            </div>
+        </div>
+
     </div>
 
     <!-- МОДАЛКА РЕДАКТИРОВАНИЯ СФЕРЫ -->
@@ -415,6 +471,13 @@
     }
 
     // --- УЧЁБА И УПРАВЛЕНИЕ КАРТОЧКАМИ ---
+      let allDeckQuizzes = [];
+    let quizQueue = [];
+    let quizIdx = 0;
+    let quizScore = 0;
+    let selectedOpts = new Set();
+    let quizAnswered = false;
+
     async function openStudy(id, title, code, isOwner) {
         curDeck = { id, title, code, isOwner: Boolean(isOwner) };
         document.getElementById("view-decks").classList.add("hidden");
@@ -424,34 +487,39 @@
 
         document.getElementById("btn-edit-deck").classList.toggle("hidden", !curDeck.isOwner);
         document.getElementById("add-card-section").classList.toggle("hidden", !curDeck.isOwner);
+        document.getElementById("add-quiz-section").classList.toggle("hidden", !curDeck.isOwner);
 
         switchDeckTab("learn");
         await refreshDeckData();
     }
 
     async function refreshDeckData() {
-        const [queue, allCards] = await Promise.all([
+        const [queue, allCards, quizzes] = await Promise.all([
             apiRequest(`/api/study/${curDeck.id}`),
-            apiRequest(`/api/cards/${curDeck.id}`)
+            apiRequest(`/api/cards/${curDeck.id}`),
+            apiRequest(`/api/quizzes/${curDeck.id}`)
         ]);
-        if (queue) {
-            studyQueue = queue;
-            nextCard();
-        }
+        if (queue) { studyQueue = queue; nextCard(); }
         if (allCards) {
             allDeckCards = allCards;
             document.getElementById("cards-count-tab").innerText = allCards.length;
             renderAllCards();
         }
+        if (quizzes) {
+            allDeckQuizzes = quizzes;
+            document.getElementById("quiz-count-tab").innerText = quizzes.length;
+            resetQuizUI();
+            renderManageQuizzes();
+        }
     }
 
     function switchDeckTab(tab) {
-        const isLearn = tab === "learn";
-        document.getElementById("tab-learn").classList.toggle("active", isLearn);
-        document.getElementById("tab-manage").classList.toggle("active", !isLearn);
-        document.getElementById("panel-learn").classList.toggle("hidden", !isLearn);
-        document.getElementById("panel-manage").classList.toggle("hidden", isLearn);
+        ["learn", "quiz", "manage"].forEach(t => {
+            document.getElementById(`tab-${t}`).classList.toggle("active", t === tab);
+            document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== tab);
+        });
     }
+
 
     function renderAllCards() {
         const query = document.getElementById("search-cards").value.toLowerCase().trim();
@@ -561,6 +629,177 @@
     function escapeHtml(str) {
         return str.replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
     }
+        function resetQuizUI() {
+        document.getElementById("quiz-start-box").classList.remove("hidden");
+        document.getElementById("quiz-run-box").classList.add("hidden");
+        document.getElementById("quiz-result-box").classList.add("hidden");
+        document.getElementById("btn-start-quiz").classList.toggle("hidden", allDeckQuizzes.length === 0);
+        document.getElementById("quiz-empty-msg").classList.toggle("hidden", allDeckQuizzes.length > 0);
+    }
+
+    function startQuizSession() {
+        quizQueue = [...allDeckQuizzes].sort(() => Math.random() - 0.5);
+        quizIdx = 0;
+        quizScore = 0;
+        document.getElementById("quiz-start-box").classList.add("hidden");
+        document.getElementById("quiz-result-box").classList.add("hidden");
+        document.getElementById("quiz-run-box").classList.remove("hidden");
+        renderQuizQuestion();
+    }
+
+    function renderQuizQuestion() {
+        const q = quizQueue[quizIdx];
+        const opts = JSON.parse(q.options_json);
+        const corr = JSON.parse(q.correct_indices);
+        selectedOpts = new Set();
+        quizAnswered = false;
+
+        document.getElementById("quiz-progress").innerText = `Вопрос ${quizIdx + 1} из ${quizQueue.length}`;
+        document.getElementById("quiz-multi-hint").classList.toggle("hidden", corr.length <= 1);
+        document.getElementById("quiz-question").innerHTML = parseMarkdown(q.question);
+        document.getElementById("quiz-explanation").classList.add("hidden");
+        document.getElementById("btn-check-quiz").classList.remove("hidden");
+        document.getElementById("btn-next-quiz").classList.add("hidden");
+
+        document.getElementById("quiz-options").innerHTML = opts.map((opt, idx) => `
+            <div id="qopt-${idx}" class="quiz-opt" onclick="toggleQuizOpt(${idx}, ${corr.length > 1})">${parseMarkdown(opt)}</div>
+        `).join("");
+    }
+
+    function toggleQuizOpt(idx, isMulti) {
+        if (quizAnswered) return;
+        if (!isMulti) {
+            selectedOpts.clear();
+            document.querySelectorAll(".quiz-opt").forEach(el => el.classList.remove("selected"));
+        }
+        const el = document.getElementById(`qopt-${idx}`);
+        if (selectedOpts.has(idx)) {
+            selectedOpts.delete(idx);
+            el.classList.remove("selected");
+        } else {
+            selectedOpts.add(idx);
+            el.classList.add("selected");
+        }
+    }
+
+    function checkQuizAnswer() {
+        if (selectedOpts.size === 0) { tg.showAlert("Выберите вариант ответа!"); return; }
+        quizAnswered = true;
+        const q = quizQueue[quizIdx];
+        const corr = new Set(JSON.parse(q.correct_indices));
+
+        let isAllCorrect = selectedOpts.size === corr.size && [...selectedOpts].every(i => corr.has(i));
+        if (isAllCorrect) quizScore++;
+
+        const opts = JSON.parse(q.options_json);
+        opts.forEach((_, idx) => {
+            const el = document.getElementById(`qopt-${idx}`);
+            el.classList.remove("selected");
+            if (corr.has(idx)) el.classList.add("correct");
+            else if (selectedOpts.has(idx)) el.classList.add("wrong");
+        });
+
+        if (q.explanation) {
+            const expEl = document.getElementById("quiz-explanation");
+            expEl.innerHTML = "<b>Пояснение:</b><br>" + parseMarkdown(q.explanation);
+            expEl.classList.remove("hidden");
+        }
+        document.getElementById("btn-check-quiz").classList.add("hidden");
+        document.getElementById("btn-next-quiz").classList.remove("hidden");
+    }
+
+    function nextQuizQuestion() {
+        quizIdx++;
+        if (quizIdx >= quizQueue.length) {
+            document.getElementById("quiz-run-box").classList.add("hidden");
+            document.getElementById("quiz-result-box").classList.remove("hidden");
+            const pct = Math.round((quizScore / quizQueue.length) * 100);
+            document.getElementById("quiz-score-title").innerText = `Результат: ${quizScore} из ${quizQueue.length} (${pct}%)`;
+            document.getElementById("quiz-score-sub").innerText = pct >= 80 ? "Отличный результат!" : "Хорошая тренировка — можно повторить сложные вопросы.";
+            return;
+        }
+        renderQuizQuestion();
+    }
+
+    function parseQuizBlock(block) {
+        const lines = block.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        if (lines.length < 3) return null;
+        const question = lines[0];
+        const options = [];
+        const correct = [];
+        let explanation = "";
+        for (let i = 1; i < lines.length; i++) {
+            if (lines[i].startsWith(">")) {
+                explanation += (explanation ? "\n" : "") + lines[i].slice(1).trim();
+            } else if (lines[i].startsWith("*")) {
+                correct.push(options.length);
+                options.push(lines[i].slice(1).trim());
+            } else {
+                options.push(lines[i]);
+            }
+        }
+        return (options.length >= 2 && correct.length >= 1) ? { question, options, correct, explanation } : null;
+    }
+
+    async function addSingleQuiz() {
+        const qText = document.getElementById("q-text-in").value.trim();
+        const optsRaw = document.getElementById("q-opts-in").value.trim();
+        const expl = document.getElementById("q-expl-in").value.trim();
+        const parsed = parseQuizBlock(`${qText}\n${optsRaw}\n${expl ? '>' + expl : ''}`);
+        if (!parsed) { tg.showAlert("Укажите вопрос, минимум 2 варианта и отметьте верный звёздочкой *"); return; }
+        const res = await apiRequest("/api/quizzes", "POST", { deck_id: curDeck.id, ...parsed });
+        if (res && res.ok) {
+            document.getElementById("q-text-in").value = "";
+            document.getElementById("q-opts-in").value = "";
+            document.getElementById("q-expl-in").value = "";
+            toggleBox("new-quiz-box");
+            await refreshDeckData();
+        }
+    }
+
+    async function bulkAddQuizzes() {
+        const raw = document.getElementById("bulk-quiz-in").value.trim();
+        if (!raw) return;
+        const btn = document.getElementById("btn-bulk-quiz");
+        btn.disabled = true;
+        btn.innerText = "Загружаем...";
+        const quizzes = raw.split(/\r?\n---\r?\n/).map(parseQuizBlock).filter(Boolean);
+        if (quizzes.length === 0) {
+            btn.disabled = false;
+            btn.innerText = "Загрузить тесты";
+            tg.showAlert("Не удалось распознать тесты. Проверьте формат с * и ---");
+            return;
+        }
+        const res = await apiRequest("/api/quizzes/bulk", "POST", { deck_id: curDeck.id, quizzes });
+        btn.disabled = false;
+        btn.innerText = "Загрузить тесты";
+        if (res && res.ok) {
+            document.getElementById("bulk-quiz-in").value = "";
+            toggleBox("bulk-quiz-box");
+            tg.showAlert(`Загружено тестов: ${res.count}`);
+            await refreshDeckData();
+        }
+    }
+
+    function renderManageQuizzes() {
+        const list = document.getElementById("manage-quizzes-list");
+        if (!curDeck.isOwner || allDeckQuizzes.length === 0) { list.innerHTML = ""; return; }
+        list.innerHTML = "<p style='font-size:13px; color:var(--hint);'>Вопросы в разделе:</p>" + allDeckQuizzes.map((q, i) => `
+            <div class="manage-card" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <span style="font-size:14px;">${i + 1}. ${escapeHtml(q.question)}</span>
+                <button class="icon-btn" style="color:var(--danger)" onclick="deleteQuizItem(${q.id})">🗑️</button>
+            </div>
+        `).join("");
+    }
+
+    async function deleteQuizItem(id) {
+        tg.showConfirm("Удалить этот тестовый вопрос?", async (ok) => {
+            if (!ok) return;
+            const res = await apiRequest(`/api/quizzes/${id}`, "DELETE");
+            if (res && res.ok) await refreshDeckData();
+        });
+    }
+
     function parseMarkdown(text) {
         if (!text) return "";
         let html = escapeHtml(text);

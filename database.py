@@ -67,6 +67,17 @@ async def init_db():
             )
         """)
         await conn.execute("""
+            CREATE TABLE IF NOT EXISTS quizzes (
+                id SERIAL PRIMARY KEY,
+                deck_id INTEGER,
+                question TEXT NOT NULL,
+                options_json TEXT NOT NULL,
+                correct_indices TEXT NOT NULL,
+                explanation TEXT DEFAULT '',
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await conn.execute("""
             CREATE TABLE IF NOT EXISTS shared_access (
                 id SERIAL PRIMARY KEY,
                 user_id BIGINT,
@@ -157,6 +168,7 @@ async def delete_sphere(user_id: int, sphere_id: int):
             if deck_ids:
                 await conn.execute("DELETE FROM user_progress WHERE card_id IN (SELECT id FROM cards WHERE deck_id = ANY($1::int[]))", deck_ids)
                 await conn.execute("DELETE FROM cards WHERE deck_id = ANY($1::int[])", deck_ids)
+                await conn.execute("DELETE FROM quizzes WHERE deck_id = ANY($1::int[])", deck_ids)
                 await conn.execute("DELETE FROM shared_access WHERE target_type = 'deck' AND target_id = ANY($1::int[])", deck_ids)
                 await conn.execute("DELETE FROM decks WHERE sphere_id = $1", sphere_id)
             await conn.execute("DELETE FROM shared_access WHERE target_type = 'sphere' AND target_id = $1", sphere_id)
@@ -210,6 +222,7 @@ async def delete_deck(user_id: int, deck_id: int):
         if is_owner:
             await conn.execute("DELETE FROM user_progress WHERE card_id IN (SELECT id FROM cards WHERE deck_id = $1)", deck_id)
             await conn.execute("DELETE FROM cards WHERE deck_id = $1", deck_id)
+            await conn.execute("DELETE FROM quizzes WHERE deck_id = $1", deck_id)
             await conn.execute("DELETE FROM shared_access WHERE target_type = 'deck' AND target_id = $1", deck_id)
             await conn.execute("DELETE FROM decks WHERE id = $1", deck_id)
         else:
@@ -232,7 +245,7 @@ async def join_by_share_code(user_id: int, code: str) -> dict:
     elif code.startswith("DCK-"):
         row = await p.fetchrow("SELECT id, title, owner_id FROM decks WHERE share_code = $1", code)
         if not row:
-            return {"ok": False, "error": "Раздел с таким кодом не найдена"}
+            return {"ok": False, "error": "Раздел с таким кодом не найден"}
         if row["owner_id"] == user_id:
             return {"ok": False, "error": "Это ваш собственный раздел"}
         await p.execute(
@@ -249,6 +262,14 @@ async def add_card(deck_id: int, front: str, back: str, image_file_id: str = Non
         "INSERT INTO cards (deck_id, front_text, back_text, image_file_id) VALUES ($1, $2, $3, $4)",
         deck_id, front, back, image_file_id
     )
+
+async def add_cards_bulk(deck_id: int, cards: list[tuple[str, str]]):
+    p = await get_pool()
+    async with p.acquire() as conn:
+        await conn.executemany(
+            "INSERT INTO cards (deck_id, front_text, back_text) VALUES ($1, $2, $3)",
+            [(deck_id, front, back) for front, back in cards]
+        )
 
 async def get_deck_cards(deck_id: int):
     p = await get_pool()
@@ -327,10 +348,30 @@ async def get_active_deck(user_id: int):
         WHERE u.user_id = $1 AND d.owner_id = $1
     """, user_id)
     return (row["id"], row["title"]) if row else None
-async def add_cards_bulk(deck_id: int, cards: list[tuple[str, str]]):
+
+# --- Тесты (Quizzes) ---
+async def get_deck_quizzes(deck_id: int):
+    p = await get_pool()
+    rows = await p.fetch("SELECT * FROM quizzes WHERE deck_id = $1 ORDER BY id ASC", deck_id)
+    return [dict(r) for r in rows]
+
+async def add_quiz(deck_id: int, question: str, options_json: str, correct_indices: str, explanation: str = ""):
+    p = await get_pool()
+    await p.execute(
+        "INSERT INTO quizzes (deck_id, question, options_json, correct_indices, explanation) VALUES ($1, $2, $3, $4, $5)",
+        deck_id, question, options_json, correct_indices, explanation
+    )
+
+async def add_quizzes_bulk(deck_id: int, items: list[tuple]):
     p = await get_pool()
     async with p.acquire() as conn:
         await conn.executemany(
-            "INSERT INTO cards (deck_id, front_text, back_text) VALUES ($1, $2, $3)",
-            [(deck_id, front, back) for front, back in cards]
+            "INSERT INTO quizzes (deck_id, question, options_json, correct_indices, explanation) VALUES ($1, $2, $3, $4, $5)",
+            [(deck_id, q, opts, corr, expl) for q, opts, corr, expl in items]
         )
+
+async def delete_quiz(user_id: int, quiz_id: int):
+    p = await get_pool()
+    await p.execute("""
+        DELETE FROM quizzes WHERE id = $1 AND deck_id IN (SELECT id FROM decks WHERE owner_id = $2)
+    """, quiz_id, user_id)
