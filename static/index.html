@@ -5,6 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
     <title>Synapse Flashcards</title>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
+    <script src="https://jsdelivr.net"></script>
+    <script src="https://jsdelivr.net"></script>
     <style>
         :root {
             --bg: var(--tg-theme-bg-color, #ffffff);
@@ -72,6 +74,17 @@
         .modal {
             background: var(--bg); border-radius: 18px; padding: 18px; width: 100%; max-width: 420px;
         }
+        .back-text {
+    font-size: 16px; margin-top: 16px; padding-top: 16px;
+    border-top: 1px solid rgba(128,128,128,0.2); width: 100%;
+    text-align: left; line-height: 1.45;
+}
+.back-text p { margin: 0 0 8px; }
+.back-text ul, .back-text ol { margin: 4px 0 8px; padding-left: 20px; }
+.back-text table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+.back-text th, .back-text td { border: 1px solid rgba(128,128,128,0.3); padding: 6px 8px; }
+.back-text code { background: rgba(128,128,128,0.15); padding: 2px 5px; border-radius: 5px; }
+
     </style>
 </head>
 <body>

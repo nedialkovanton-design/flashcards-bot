@@ -327,3 +327,10 @@ async def get_active_deck(user_id: int):
         WHERE u.user_id = $1 AND d.owner_id = $1
     """, user_id)
     return (row["id"], row["title"]) if row else None
+async def add_cards_bulk(deck_id: int, cards: list[tuple[str, str]]):
+    p = await get_pool()
+    async with p.acquire() as conn:
+        await conn.executemany(
+            "INSERT INTO cards (deck_id, front_text, back_text) VALUES ($1, $2, $3)",
+            [(deck_id, front, back) for front, back in cards]
+        )

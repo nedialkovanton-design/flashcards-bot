@@ -12,7 +12,7 @@ from database import (
     is_user_allowed, get_user_spheres, create_sphere, update_sphere, delete_sphere,
     get_decks, create_deck, update_deck, delete_deck,
     add_card, get_deck_cards, update_card, delete_card,
-    get_due_cards, review_card, join_by_share_code
+    get_due_cards, review_card, join_by_share_code, add_cards_bulk
 )
 
 load_dotenv()
@@ -121,6 +121,19 @@ async def api_add_card(data: CardIn, x_tg_data: str = Header(None)):
     verify_telegram_user(x_tg_data)
     await add_card(data.deck_id, data.front, data.back)
     return {"ok": True}
+
+class BulkCardsIn(BaseModel):
+    deck_id: int
+    cards: list[dict]
+
+@app.post("/api/cards/bulk")
+async def api_add_cards_bulk(data: BulkCardsIn, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    items = [(c["front"].strip(), c["back"].strip()) for c in data.cards if c.get("front") and c.get("back")]
+    if items:
+        await add_cards_bulk(data.deck_id, items)
+    return {"ok": True, "count": len(items)}
+
 
 @app.put("/api/cards/{card_id}")
 async def api_update_card(card_id: int, data: CardUpdateIn, x_tg_data: str = Header(None)):
