@@ -66,11 +66,13 @@ async def cmd_invite(message: types.Message):
         return
     code = await create_invite(message.from_user.id)
     bot_info = await bot.get_me()
-    invite_link = f"https://t.me{bot_info.username}?start=inv_{code}"
+    invite_link = f"https://t.me/{bot_info.username}?start=inv_{code}"
     await message.answer(
-        f"🎟 Одноразовая ссылка-приглашение:\n\n`{invite_link}`",
-        parse_mode="Markdown"
+        f"🎟 Одноразовая ссылка-приглашение:\n\n{invite_link}\n\n"
+        f"Или команда для ручного ввода в боте:\n<code>/start inv_{code}</code>",
+        parse_mode="HTML"
     )
+
 
 # Быстрое добавление карточки с картинкой через чат
 @dp.message(F.photo)
