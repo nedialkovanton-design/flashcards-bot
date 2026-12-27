@@ -1,0 +1,112 @@
+import os
+import hmac
+import hashlib
+import json
+from urllib.parse import parse_qsl
+import httpx
+from fastapi import FastAPI, Header, HTTPException, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from dotenv import load_dotenv
+from database import (
+    is_user_allowed, get_user_spheres, create_sphere,
+    get_decks, create_deck, add_card, get_due_cards,
+    review_card, join_by_share_code
+)
+
+load_dotenv()
+BOT_TOKEN = os.getenv("BOT_TOKEN")
+
+app = FastAPI()
+
+def verify_telegram_user(init_data: str) -> int:
+    if not init_data:
+        raise HTTPException(status_code=401, detail="No initData")
+    parsed = dict(parse_qsl(init_data))
+    hash_val = parsed.pop("hash", None)
+    data_check_string = "\n".join(f"{k}={v}" for k, v in sorted(parsed.items()))
+    secret_key = hmac.new(b"WebAppData", BOT_TOKEN.encode(), hashlib.sha256).digest()
+    calc_hash = hmac.new(secret_key, data_check_string.encode(), hashlib.sha256).hexdigest()
+    if calc_hash != hash_val:
+        raise HTTPException(status_code=403, detail="Invalid signature")
+    user_data = json.loads(parsed.get("user", "{}"))
+    return int(user_data.get("id"))
+
+class SphereIn(BaseModel):
+    title: str
+    icon: str = "📁"
+
+class DeckIn(BaseModel):
+    sphere_id: int
+    title: str
+
+class CardIn(BaseModel):
+    deck_id: int
+    front: str
+    back: str
+
+class ReviewIn(BaseModel):
+    card_id: int
+    quality: int
+
+class JoinIn(BaseModel):
+    code: str
+
+@app.get("/api/spheres")
+async def api_get_spheres(x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    if not await is_user_allowed(uid):
+        raise HTTPException(status_code=403, detail="Access denied")
+    return await get_user_spheres(uid)
+
+@app.post("/api/spheres")
+async def api_create_sphere(data: SphereIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await create_sphere(uid, data.title, data.icon)
+    return {"ok": True}
+
+@app.get("/api/decks/{sphere_id}")
+async def api_get_decks(sphere_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    return await get_decks(uid, sphere_id)
+
+@app.post("/api/decks")
+async def api_create_deck(data: DeckIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await create_deck(uid, data.sphere_id, data.title)
+    return {"ok": True}
+
+@app.post("/api/cards")
+async def api_add_card(data: CardIn, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    await add_card(data.deck_id, data.front, data.back)
+    return {"ok": True}
+
+@app.get("/api/study/{deck_id}")
+async def api_study(deck_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    return await get_due_cards(uid, deck_id)
+
+@app.post("/api/review")
+async def api_review(data: ReviewIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await review_card(uid, data.card_id, data.quality)
+    return {"ok": True}
+
+@app.post("/api/join")
+async def api_join(data: JoinIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    return await join_by_share_code(uid, data.code)
+
+@app.get("/api/image/{file_id}")
+async def api_get_image(file_id: str):
+    async with httpx.AsyncClient() as client:
+        r = await client.get(f"https://telegram.org{BOT_TOKEN}/getFile?file_id={file_id}")
+        file_path = r.json()["result"]["file_path"]
+        img = await client.get(f"https://telegram.org{BOT_TOKEN}/{file_path}")
+        return Response(content=img.content, media_type="image/jpeg")
+
+app.mount("/", StaticFiles(directory="static", html=True), name="static")
+@app.get("/health")
+async def health_check():
+    return {"status": "ok"}

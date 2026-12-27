@@ -1,0 +1,261 @@
+import os
+import secrets
+import asyncpg
+from datetime import datetime, timedelta
+from dotenv import load_dotenv
+
+load_dotenv()
+DATABASE_URL = os.getenv("DATABASE_URL")
+
+pool = None
+
+async def get_pool():
+    global pool
+    if pool is None:
+        pool = await asyncpg.create_pool(DATABASE_URL)
+    return pool
+
+async def init_db():
+    p = await get_pool()
+    async with p.acquire() as conn:
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                user_id BIGINT PRIMARY KEY,
+                username TEXT,
+                full_name TEXT,
+                is_admin INTEGER DEFAULT 0,
+                active_deck_id INTEGER DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS invites (
+                code TEXT PRIMARY KEY,
+                created_by BIGINT,
+                used_by BIGINT DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS spheres (
+                id SERIAL PRIMARY KEY,
+                owner_id BIGINT,
+                title TEXT NOT NULL,
+                icon TEXT DEFAULT '📁',
+                share_code TEXT UNIQUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS decks (
+                id SERIAL PRIMARY KEY,
+                sphere_id INTEGER,
+                owner_id BIGINT,
+                title TEXT NOT NULL,
+                share_code TEXT UNIQUE,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS cards (
+                id SERIAL PRIMARY KEY,
+                deck_id INTEGER,
+                front_text TEXT NOT NULL,
+                back_text TEXT NOT NULL,
+                image_file_id TEXT DEFAULT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS shared_access (
+                id SERIAL PRIMARY KEY,
+                user_id BIGINT,
+                target_type TEXT CHECK(target_type IN ('sphere', 'deck')),
+                target_id INTEGER,
+                UNIQUE(user_id, target_type, target_id)
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS user_progress (
+                user_id BIGINT,
+                card_id INTEGER,
+                repetitions INTEGER DEFAULT 0,
+                interval INTEGER DEFAULT 0,
+                ease_factor REAL DEFAULT 2.5,
+                next_review TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, card_id)
+            )
+        """)
+
+# --- Пользователи и инвайты ---
+async def register_user(user_id: int, username: str, full_name: str, is_admin: bool = False):
+    p = await get_pool()
+    await p.execute(
+        "INSERT INTO users (user_id, username, full_name, is_admin) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING",
+        user_id, username, full_name, int(is_admin)
+    )
+
+async def is_user_allowed(user_id: int) -> bool:
+    p = await get_pool()
+    row = await p.fetchrow("SELECT 1 FROM users WHERE user_id = $1", user_id)
+    return row is not None
+
+async def create_invite(admin_id: int) -> str:
+    code = secrets.token_urlsafe(6)
+    p = await get_pool()
+    await p.execute("INSERT INTO invites (code, created_by) VALUES ($1, $2)", code, admin_id)
+    return code
+
+async def use_invite(code: str, user_id: int, username: str, full_name: str) -> bool:
+    p = await get_pool()
+    async with p.acquire() as conn:
+        row = await conn.fetchrow("SELECT used_by FROM invites WHERE code = $1", code)
+        if not row or row["used_by"] is not None:
+            return False
+        await conn.execute("UPDATE invites SET used_by = $1 WHERE code = $2", user_id, code)
+        await conn.execute(
+            "INSERT INTO users (user_id, username, full_name, is_admin) VALUES ($1, $2, $3, 0) ON CONFLICT DO NOTHING",
+            user_id, username, full_name
+        )
+        return True
+
+# --- Сферы и Колоды ---
+async def get_user_spheres(user_id: int):
+    p = await get_pool()
+    query = """
+        SELECT s.*, 1 as is_owner FROM spheres s WHERE s.owner_id = $1
+        UNION
+        SELECT s.*, 0 as is_owner FROM spheres s
+        JOIN shared_access sa ON sa.target_id = s.id AND sa.target_type = 'sphere'
+        WHERE sa.user_id = $1
+        ORDER BY id DESC
+    """
+    rows = await p.fetch(query, user_id)
+    return [dict(r) for r in rows]
+
+async def create_sphere(user_id: int, title: str, icon: str):
+    share_code = "SPH-" + secrets.token_hex(3).upper()
+    p = await get_pool()
+    await p.execute(
+        "INSERT INTO spheres (owner_id, title, icon, share_code) VALUES ($1, $2, $3, $4)",
+        user_id, title, icon, share_code
+    )
+
+async def get_decks(user_id: int, sphere_id: int):
+    p = await get_pool()
+    if sphere_id == 0:
+        query = """
+            SELECT d.*, 0 as is_owner,
+            (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) as total_cards
+            FROM decks d
+            JOIN shared_access sa ON sa.target_id = d.id AND sa.target_type = 'deck'
+            WHERE sa.user_id = $1
+        """
+        rows = await p.fetch(query, user_id)
+    else:
+        query = """
+            SELECT d.*, CASE WHEN d.owner_id = $1 THEN 1 ELSE 0 END as is_owner,
+            (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) as total_cards
+            FROM decks d WHERE d.sphere_id = $2
+        """
+        rows = await p.fetch(query, user_id, sphere_id)
+    return [dict(r) for r in rows]
+
+async def create_deck(user_id: int, sphere_id: int, title: str):
+    share_code = "DCK-" + secrets.token_hex(3).upper()
+    p = await get_pool()
+    deck_id = await p.fetchval(
+        "INSERT INTO decks (sphere_id, owner_id, title, share_code) VALUES ($1, $2, $3, $4) RETURNING id",
+        sphere_id, user_id, title, share_code
+    )
+    await p.execute("UPDATE users SET active_deck_id = $1 WHERE user_id = $2", deck_id, user_id)
+
+async def join_by_share_code(user_id: int, code: str) -> dict:
+    code = code.strip().upper()
+    p = await get_pool()
+    if code.startswith("SPH-"):
+        row = await p.fetchrow("SELECT id, title, owner_id FROM spheres WHERE share_code = $1", code)
+        if not row:
+            return {"ok": False, "error": "Сфера с таким кодом не найдена"}
+        if row["owner_id"] == user_id:
+            return {"ok": False, "error": "Это ваша собственная сфера"}
+        await p.execute(
+            "INSERT INTO shared_access (user_id, target_type, target_id) VALUES ($1, 'sphere', $2) ON CONFLICT DO NOTHING",
+            user_id, row["id"]
+        )
+        return {"ok": True, "message": f"Подключена сфера «{row['title']}»"}
+    elif code.startswith("DCK-"):
+        row = await p.fetchrow("SELECT id, title, owner_id FROM decks WHERE share_code = $1", code)
+        if not row:
+            return {"ok": False, "error": "Раздел с таким кодом не найден"}
+        if row["owner_id"] == user_id:
+            return {"ok": False, "error": "Это ваш собственный раздел"}
+        await p.execute(
+            "INSERT INTO shared_access (user_id, target_type, target_id) VALUES ($1, 'deck', $2) ON CONFLICT DO NOTHING",
+            user_id, row["id"]
+        )
+        return {"ok": True, "message": f"Подключен раздел «{row['title']}»"}
+    return {"ok": False, "error": "Неверный формат кода (нужен SPH-... или DCK-...)"}
+
+# --- Карточки и обучение (SM-2) ---
+async def add_card(deck_id: int, front: str, back: str, image_file_id: str = None):
+    p = await get_pool()
+    await p.execute(
+        "INSERT INTO cards (deck_id, front_text, back_text, image_file_id) VALUES ($1, $2, $3, $4)",
+        deck_id, front, back, image_file_id
+    )
+
+async def get_due_cards(user_id: int, deck_id: int):
+    now = datetime.utcnow()
+    p = await get_pool()
+    await p.execute("UPDATE users SET active_deck_id = $1 WHERE user_id = $2", deck_id, user_id)
+    query = """
+        SELECT c.* FROM cards c
+        LEFT JOIN user_progress up ON up.card_id = c.id AND up.user_id = $1
+        WHERE c.deck_id = $2 AND (up.next_review IS NULL OR up.next_review <= $3)
+        ORDER BY RANDOM()
+    """
+    rows = await p.fetch(query, user_id, deck_id, now)
+    return [dict(r) for r in rows]
+
+async def review_card(user_id: int, card_id: int, quality: int):
+    p = await get_pool()
+    row = await p.fetchrow(
+        "SELECT repetitions, interval, ease_factor FROM user_progress WHERE user_id = $1 AND card_id = $2",
+        user_id, card_id
+    )
+    reps, interval, ef = (row["repetitions"], row["interval"], row["ease_factor"]) if row else (0, 0, 2.5)
+
+    if quality < 3:
+        reps = 0
+        interval = 1
+    else:
+        if reps == 0:
+            interval = 1
+        elif reps == 1:
+            interval = 6
+        else:
+            interval = round(interval * ef)
+        reps += 1
+
+    ef = max(1.3, ef + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02)))
+    next_review = datetime.utcnow() + timedelta(days=interval)
+
+    await p.execute("""
+        INSERT INTO user_progress (user_id, card_id, repetitions, interval, ease_factor, next_review)
+        VALUES ($1, $2, $3, $4, $5, $6)
+        ON CONFLICT(user_id, card_id) DO UPDATE SET
+            repetitions=EXCLUDED.repetitions,
+            interval=EXCLUDED.interval,
+            ease_factor=EXCLUDED.ease_factor,
+            next_review=EXCLUDED.next_review
+    """, user_id, card_id, reps, interval, ef, next_review)
+
+async def get_active_deck(user_id: int):
+    p = await get_pool()
+    row = await p.fetchrow("""
+        SELECT d.id, d.title FROM users u
+        JOIN decks d ON u.active_deck_id = d.id
+        WHERE u.user_id = $1 AND d.owner_id = $1
+    """, user_id)
+    return (row["id"], row["title"]) if row else None
