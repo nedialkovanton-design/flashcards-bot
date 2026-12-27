@@ -234,11 +234,6 @@
     const tg = window.Telegram.WebApp;
     tg.ready();
     tg.expand();
-        ["marked/marked.min.js", "dompurify@3.0.9/dist/purify.min.js"].forEach(pkg => {
-        const s = document.createElement("script");
-        s.src = "https://cdn.jsdelivr.net/npm/" + pkg;
-        document.head.appendChild(s);
-    });
     async function apiRequest(url, method = "GET", body = null) {
         const headers = { "Content-Type": "application/json", "X-Tg-Data": tg.initData || "" };
         const options = { method, headers };
@@ -509,7 +504,7 @@
         });
     }
 
-    function nextCard() {
+        function nextCard() {
         if (studyQueue.length === 0) {
             document.getElementById("study-area").classList.add("hidden");
             document.getElementById("empty-study").classList.remove("hidden");
@@ -526,12 +521,13 @@
         } else {
             img.classList.add("hidden");
         }
-        document.getElementById("card-front").innerText = currentCard.front_text;
-        document.getElementById("card-back").innerText = currentCard.back_text;
+        document.getElementById("card-front").innerHTML = parseMarkdown(currentCard.front_text);
+        document.getElementById("card-back").innerHTML = parseMarkdown(currentCard.back_text);
         document.getElementById("card-back").classList.add("hidden");
         document.getElementById("reveal-btn").classList.remove("hidden");
         document.getElementById("rate-buttons").classList.add("hidden");
     }
+
 
     function revealCard() {
         document.getElementById("card-back").classList.remove("hidden");
@@ -560,6 +556,54 @@
             toggleBox("new-card-box");
             await refreshDeckData();
         }
+    }
+
+    function escapeHtml(str) {
+        return str.replace(/[&<>"']/g, m => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[m]));
+    }
+    function parseMarkdown(text) {
+        if (!text) return "";
+        let html = escapeHtml(text);
+
+        // Таблицы Markdown (| Колонка 1 | Колонка 2 |)
+        html = html.replace(/((?:^\|.+\|\r?\n)+)/gm, (tableBlock) => {
+            const rows = tableBlock.trim().split(/\r?\n/);
+            if (rows.length < 2) return tableBlock;
+            let out = "<table>";
+            rows.forEach((row, i) => {
+                if (/^\|[\s:-]+\|$/.test(row.trim())) return;
+                const cells = row.trim().replace(/^\||\|$/g, "").split("|");
+                const tag = i === 0 ? "th" : "td";
+                out += "<tr>" + cells.map(c => `<${tag}>${c.trim()}</${tag}>`).join("") + "</tr>";
+            });
+            return out + "</table>";
+        });
+
+        // Заголовки ###, ##, #
+        html = html.replace(/^### (.+)$/gm, "<h4>$1</h4>")
+                   .replace(/^## (.+)$/gm, "<h3>$1</h3>")
+                   .replace(/^# (.+)$/gm, "<h2>$1</h2>");
+
+        // Жирный (**текст**), курсив (*текст*), код (`код`)
+        html = html.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+                   .replace(/\*(.+?)\*/g, "<i>$1</i>")
+                   .replace(/`(.+?)`/g, "<code>$1</code>");
+
+        // Списки (- пункт или * пункт)
+        html = html.replace(/((?:^[\-\*] .+(?:\r?\n|$))+)/gm, (listBlock) => {
+            const items = listBlock.trim().split(/\r?\n/).map(line => `<li>${line.replace(/^[\-\*] /, "")}</li>`).join("");
+            return `<ul>${items}</ul>`;
+        });
+
+        // Нумерованные списки (1. пункт)
+        html = html.replace(/((?:^\d+\. .+(?:\r?\n|$))+)/gm, (listBlock) => {
+            const items = listBlock.trim().split(/\r?\n/).map(line => `<li>${line.replace(/^\d+\. /, "")}</li>`).join("");
+            return `<ol>${items}</ol>`;
+        });
+
+        // Переносы строк
+        html = html.replace(/\n/g, "<br>").replace(/(<\/(?:ul|ol|table|h2|h3|h4)>)<br>/g, "$1");
+        return html;
     }
 
     function escapeHtml(str) {
