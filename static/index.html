@@ -248,6 +248,8 @@
                     <textarea id="q-expl-in" rows="2" placeholder="Пояснение (необязательно)"></textarea>
                     <button class="btn" onclick="addSingleQuiz()">Сохранить вопрос</button>
                 </div>
+                <input type="file" id="nlm-quiz-input" accept=".csv" class="hidden" onchange="handleNotebookLmCsvUpload(event)">
+                <button class="btn" onclick="document.getElementById('nlm-quiz-input').click()">📄 Импорт теста из NotebookLM (.csv)</button>
 
                 <button class="btn btn-sec" onclick="toggleBox('bulk-quiz-box')">📥 Импорт тестов списком</button>
                 <div id="bulk-quiz-box" class="hidden" style="margin-top:12px;">
@@ -799,6 +801,94 @@
             await refreshDeckData();
         }
     }
+
+    function cleanLatexText(str) {
+        if (!str) return "";
+        return str
+            .replace(/\\text\{([^}]*)\}/g, "$1")
+            .replace(/\\approx/g, "≈")
+            .replace(/\\ge/g, "≥")
+            .replace(/\\le/g, "≤")
+            .replace(/\\times/g, "×")
+            .replace(/\\pm/g, "±")
+            .replace(/\\_/g, "_")
+            .replace(/\\([%$])/g, "$1")
+            .replace(/\$/g, "")
+            .trim();
+    }
+
+    function parseCsvRows(text) {
+        const rows = [];
+        let row = [], cell = "", inQuotes = false;
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i], next = text[i + 1];
+            if (inQuotes) {
+                if (ch === '"' && next === '"') { cell += '"'; i++; }
+                else if (ch === '"') { inQuotes = false; }
+                else { cell += ch; }
+            } else {
+                if (ch === '"') { inQuotes = true; }
+                else if (ch === ',') { row.push(cell); cell = ""; }
+                else if (ch === '\r' && next === '\n') { row.push(cell); rows.push(row); row = []; cell = ""; i++; }
+                else if (ch === '\n') { row.push(cell); rows.push(row); row = []; cell = ""; }
+                else { cell += ch; }
+            }
+        }
+        if (cell.length > 0 || row.length > 0) { row.push(cell); rows.push(row); }
+        return rows;
+    }
+
+    async function handleNotebookLmCsvUpload(event) {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        const text = await file.text();
+        event.target.value = "";
+
+        const rows = parseCsvRows(text);
+        if (rows.length < 2 || !rows[0][0]?.trim().startsWith("Question")) {
+            tg.showAlert("Выберите первый CSV-файл из NotebookLM Tools (с колонками Question, Options, Correct answer).");
+            return;
+        }
+
+        const quizzes = [];
+        for (let i = 1; i < rows.length; i++) {
+            const cols = rows[i];
+            if (cols.length < 3 || !cols[0]?.trim()) continue;
+
+            const question = cleanLatexText(cols[0]);
+            const options = cols[1].split(/\r?\n/)
+                .map(line => cleanLatexText(line.replace(/^\d+\.\s*/, "")))
+                .filter(Boolean);
+
+            const correctSet = new Set(
+                cols[2].split(/\r?\n/).map(line => cleanLatexText(line)).filter(Boolean)
+            );
+            const correct = [];
+            options.forEach((opt, idx) => {
+                if (correctSet.has(opt)) correct.push(idx);
+            });
+
+            const rationale = cleanLatexText(cols[3] || "");
+            const hint = cleanLatexText(cols[4] || "");
+            const explanation = [rationale, hint ? `💡 Подсказка: ${hint}` : ""].filter(Boolean).join("\n\n");
+
+            if (question && options.length >= 2 && correct.length >= 1) {
+                quizzes.push({ question, options, correct, explanation });
+            }
+        }
+
+        if (quizzes.length === 0) {
+            tg.showAlert("Не удалось распознать вопросы в файле.");
+            return;
+        }
+
+        const res = await apiRequest("/api/quizzes/bulk", "POST", { deck_id: curDeck.id, quizzes });
+        if (res && res.ok) {
+            tg.showAlert(`Из NotebookLM загружено вопросов: ${res.count}`);
+            await refreshDeckData();
+        }
+    }
+
 
     async function bulkAddQuizzes() {
         const raw = document.getElementById("bulk-quiz-in").value.trim();
