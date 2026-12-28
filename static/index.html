@@ -59,7 +59,7 @@
         }
         /* Переключатель вкладок внутри раздела */
 
-        .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 14px; background: var(--sec-bg); padding: 4px; border-radius: 12px; }
+        .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 14px; background: var(--sec-bg); padding: 4px; border-radius: 12px; }
         .quiz-opt {
            background: var(--bg); border: 2px solid rgba(128,128,128,0.2); border-radius: 12px;
           padding: 12px 14px; margin-bottom: 8px; cursor: pointer; text-align: left; font-size: 15px; transition: 0.15s;
@@ -68,7 +68,17 @@
         .quiz-opt.correct { border-color: #10b981; background: rgba(16, 185, 129, 0.15); font-weight: 600; }
         .quiz-opt.wrong { border-color: #ef4444; background: rgba(239, 68, 68, 0.15); }
         .quiz-expl { background: var(--bg); border-left: 3px solid var(--btn); padding: 10px 12px; border-radius: 8px; margin-top: 12px; font-size: 14px; text-align: left; }
-        .tab { padding: 8px; text-align: center; border-radius: 9px; font-size: 14px; font-weight: 600; cursor: pointer; color: var(--hint); }
+        .tab { padding: 8px 2px; text-align: center; border-radius: 9px; font-size: 12px; font-weight: 600; cursor: pointer; color: var(--hint); }
+        .note-reader {
+            background: var(--sec-bg); border-radius: 16px; padding: 18px; text-align: left;
+            line-height: 1.55; font-size: 15px; overflow-x: auto;
+        }
+        .note-reader h1, .note-reader h2, .note-reader h3, .note-reader h4 { margin: 14px 0 8px; }
+        .note-reader p { margin: 0 0 10px; }
+        .note-reader ul, .note-reader ol { margin: 6px 0 10px; padding-left: 20px; }
+        .note-reader table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 13px; }
+        .note-reader th, .note-reader td { border: 1px solid rgba(128,128,128,0.3); padding: 6px 8px; }
+        .note-reader code { background: rgba(128,128,128,0.15); padding: 2px 5px; border-radius: 5px; }
         .tab.active { background: var(--bg); color: var(--text); box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
         /* Список карточек */
         .manage-card {
@@ -159,8 +169,10 @@
         <div class="tabs">
             <div id="tab-learn" class="tab active" onclick="switchDeckTab('learn')">Учить</div>
             <div id="tab-quiz" class="tab" onclick="switchDeckTab('quiz')">Тесты (<span id="quiz-count-tab">0</span>)</div>
+            <div id="tab-notes" class="tab" onclick="switchDeckTab('notes')">Файлы (<span id="notes-count-tab">0</span>)</div>
             <div id="tab-manage" class="tab" onclick="switchDeckTab('manage')">Карточки (<span id="cards-count-tab">0</span>)</div>
         </div>
+
 
         <!-- ВКЛАДКА 1: ТРЕНИРОВКА -->
         <div id="panel-learn">
@@ -246,6 +258,29 @@
                 <div id="manage-quizzes-list" style="margin-top:16px;"></div>
             </div>
         </div>
+                <!-- ВКЛАДКА 4: КОНСПЕКТЫ (.MD ФАЙЛЫ) -->
+        <div id="panel-notes" class="hidden">
+            <div id="notes-list-box">
+                <div id="notes-list"></div>
+                <div id="add-note-section" style="margin-top:14px;">
+                    <input type="file" id="md-file-input" accept=".md,.txt" multiple class="hidden" onchange="handleMdFilesUpload(event)">
+                    <button class="btn" onclick="document.getElementById('md-file-input').click()">📄 Загрузить .md файл(ы)</button>
+                    <p style="font-size:12px; color:var(--hint); text-align:center; margin-top:8px;">
+                        Также можно просто отправить <b>.md</b> файл документом в чат бота.
+                    </p>
+                </div>
+            </div>
+
+            <div id="note-view-box" class="hidden">
+                <div class="top-bar">
+                    <span class="back-link" onclick="closeNoteReader()">← К списку файлов</span>
+                    <button id="btn-del-note" class="icon-btn" style="color:var(--danger)" onclick="confirmDeleteCurrentNote()">🗑️ Удалить</button>
+                </div>
+                <h2 id="reader-note-title"></h2>
+                <div id="reader-note-content" class="note-reader"></div>
+            </div>
+        </div>
+
 
     </div>
 
@@ -484,7 +519,7 @@
         document.getElementById("view-study").classList.remove("hidden");
         document.getElementById("current-deck-title").innerText = title;
         document.getElementById("deck-share-badge").innerText = "Код: " + code;
-
+        document.getElementById("add-note-section").classList.toggle("hidden", !curDeck.isOwner);
         document.getElementById("btn-edit-deck").classList.toggle("hidden", !curDeck.isOwner);
         document.getElementById("add-card-section").classList.toggle("hidden", !curDeck.isOwner);
         document.getElementById("add-quiz-section").classList.toggle("hidden", !curDeck.isOwner);
@@ -494,10 +529,11 @@
     }
 
     async function refreshDeckData() {
-        const [queue, allCards, quizzes] = await Promise.all([
-            apiRequest(`/api/study/${curDeck.id}`),
-            apiRequest(`/api/cards/${curDeck.id}`),
-            apiRequest(`/api/quizzes/${curDeck.id}`)
+        const [queue, allCards, quizzes, notes] = await Promise.all([
+         apiRequest(`/api/study/${curDeck.id}`),
+         apiRequest(`/api/cards/${curDeck.id}`),
+         apiRequest(`/api/quizzes/${curDeck.id}`),
+         apiRequest(`/api/notes/${curDeck.id}`)
         ]);
         if (queue) { studyQueue = queue; nextCard(); }
         if (allCards) {
@@ -511,10 +547,17 @@
             resetQuizUI();
             renderManageQuizzes();
         }
+        if (notes) {
+            allDeckNotes = notes;
+            document.getElementById("notes-count-tab").innerText = notes.length;
+            closeNoteReader();
+            renderNotesList();
+        }
+
     }
 
     function switchDeckTab(tab) {
-        ["learn", "quiz", "manage"].forEach(t => {
+        ["learn", "quiz", "notes", "manage"].forEach(t => {
             document.getElementById(`tab-${t}`).classList.toggle("active", t === tab);
             document.getElementById(`panel-${t}`).classList.toggle("hidden", t !== tab);
         });
@@ -799,6 +842,70 @@
             if (res && res.ok) await refreshDeckData();
         });
     }
+
+
+        let allDeckNotes = [];
+    let currentNoteId = null;
+
+    function renderNotesList() {
+        const list = document.getElementById("notes-list");
+        if (allDeckNotes.length === 0) {
+            list.innerHTML = "<p style='text-align:center; color:var(--hint); margin:20px 0;'>В этом разделе пока нет загруженных .md конспектов.</p>";
+            return;
+        }
+        list.innerHTML = allDeckNotes.map(n => `
+            <div class="card-item" onclick="openNoteReader(${n.id})">
+                <span>📄 ${escapeHtml(n.title)}</span>
+                <span class="badge">Открыть</span>
+            </div>
+        `).join("");
+    }
+
+    async function handleMdFilesUpload(event) {
+        const files = Array.from(event.target.files || []);
+        if (files.length === 0) return;
+        for (const file of files) {
+            const content = await file.text();
+            const title = file.name.replace(/\.(md|txt)$/i, "");
+            await apiRequest("/api/notes", "POST", { deck_id: curDeck.id, title, content });
+        }
+        event.target.value = "";
+        tg.showAlert(`Загружено файлов: ${files.length}`);
+        await refreshDeckData();
+    }
+
+    async function openNoteReader(noteId) {
+        const note = await apiRequest(`/api/note/${noteId}`);
+        if (!note) return;
+        currentNoteId = noteId;
+        document.getElementById("notes-list-box").classList.add("hidden");
+        document.getElementById("note-view-box").classList.remove("hidden");
+        document.getElementById("btn-del-note").classList.toggle("hidden", !curDeck.isOwner);
+        document.getElementById("reader-note-title").innerText = note.title;
+        document.getElementById("reader-note-content").innerHTML = parseMarkdown(note.content);
+    }
+
+    function closeNoteReader() {
+        currentNoteId = null;
+        document.getElementById("note-view-box").classList.add("hidden");
+        document.getElementById("notes-list-box").classList.remove("hidden");
+    }
+
+    function confirmDeleteCurrentNote() {
+        if (!currentNoteId) return;
+        tg.showConfirm("Удалить этот конспект?", async (ok) => {
+            if (!ok) return;
+            const res = await apiRequest(`/api/notes/${currentNoteId}`, "DELETE");
+            if (res && res.ok) await refreshDeckData();
+        });
+    }
+
+
+
+
+
+
+
 
     function parseMarkdown(text) {
         if (!text) return "";

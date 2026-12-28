@@ -5,7 +5,7 @@ from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
 from dotenv import load_dotenv
 from database import (
     register_user, is_user_allowed, create_invite, use_invite,
-    get_active_deck, add_card
+    get_active_deck, add_card, add_note
 )
 
 load_dotenv()
@@ -93,3 +93,23 @@ async def handle_photo_card(message: types.Message):
     file_id = message.photo[-1].file_id
     await add_card(active_deck[0], front, back, image_file_id=file_id)
     await message.answer(f"✅ Карточка с фото добавлена в раздел **«{active_deck[1]}»**!", parse_mode="Markdown")
+
+@dp.message(F.document)
+async def handle_md_document(message: types.Message):
+    if not await is_user_allowed(message.from_user.id):
+        return
+    doc = message.document
+    if not doc.file_name or not doc.file_name.lower().endswith(".md"):
+        return
+    active_deck = await get_active_deck(message.from_user.id)
+    if not active_deck:
+        await message.answer("Сначала откройте нужный раздел в Mini App, чтобы бот знал, куда сохранить конспект.")
+        return
+
+    file = await bot.get_file(doc.file_id)
+    file_bytes = await bot.download_file(file.file_path)
+    content = file_bytes.read().decode("utf-8", errors="replace")
+    title = doc.file_name.rsplit(".", 1)[0]
+
+    await add_note(active_deck[0], title, content)
+    await message.answer(f"📄 Конспект **«{title}»** сохранён в раздел **«{active_deck[1]}»**!", parse_mode="Markdown")

@@ -13,7 +13,8 @@ from database import (
     get_decks, create_deck, update_deck, delete_deck,
     add_card, add_cards_bulk, get_deck_cards, update_card, delete_card,
     get_due_cards, review_card, join_by_share_code,
-    get_deck_quizzes, add_quiz, add_quizzes_bulk, delete_quiz
+    get_deck_quizzes, add_quiz, add_quizzes_bulk, delete_quiz,
+     get_deck_notes, get_note_detail, add_note, delete_note
 )
 
 load_dotenv()
@@ -196,6 +197,40 @@ async def api_delete_quiz(quiz_id: int, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
     await delete_quiz(uid, quiz_id)
     return {"ok": True}
+
+
+
+class NoteIn(BaseModel):
+    deck_id: int
+    title: str
+    content: str
+
+@app.get("/api/notes/{deck_id}")
+async def api_get_notes(deck_id: int, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    return await get_deck_notes(deck_id)
+
+@app.get("/api/note/{note_id}")
+async def api_get_note_detail(note_id: int, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    note = await get_note_detail(note_id)
+    if not note:
+        raise HTTPException(status_code=404, detail="Note not found")
+    return note
+
+@app.post("/api/notes")
+async def api_add_note(data: NoteIn, x_tg_data: str = Header(None)):
+    verify_telegram_user(x_tg_data)
+    await add_note(data.deck_id, data.title, data.content)
+    return {"ok": True}
+
+@app.delete("/api/notes/{note_id}")
+async def api_delete_note(note_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await delete_note(uid, note_id)
+    return {"ok": True}
+
+
 
 # --- Обучение и Шеринг ---
 @app.get("/api/study/{deck_id}")

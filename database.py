@@ -97,6 +97,15 @@ async def init_db():
                 PRIMARY KEY (user_id, card_id)
             )
         """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS notes (
+                id SERIAL PRIMARY KEY,
+                deck_id INTEGER,
+                title TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
 
 # --- Пользователи и инвайты ---
 async def register_user(user_id: int, username: str, full_name: str, is_admin: bool = False):
@@ -171,6 +180,7 @@ async def delete_sphere(user_id: int, sphere_id: int):
                 await conn.execute("DELETE FROM quizzes WHERE deck_id = ANY($1::int[])", deck_ids)
                 await conn.execute("DELETE FROM shared_access WHERE target_type = 'deck' AND target_id = ANY($1::int[])", deck_ids)
                 await conn.execute("DELETE FROM decks WHERE sphere_id = $1", sphere_id)
+                await conn.execute("DELETE FROM notes WHERE deck_id = ANY($1::int[])", deck_ids)
             await conn.execute("DELETE FROM shared_access WHERE target_type = 'sphere' AND target_id = $1", sphere_id)
             await conn.execute("DELETE FROM spheres WHERE id = $1", sphere_id)
         else:
@@ -225,6 +235,7 @@ async def delete_deck(user_id: int, deck_id: int):
             await conn.execute("DELETE FROM quizzes WHERE deck_id = $1", deck_id)
             await conn.execute("DELETE FROM shared_access WHERE target_type = 'deck' AND target_id = $1", deck_id)
             await conn.execute("DELETE FROM decks WHERE id = $1", deck_id)
+            await conn.execute("DELETE FROM notes WHERE deck_id = $1", deck_id)
         else:
             await conn.execute("DELETE FROM shared_access WHERE user_id = $1 AND target_type = 'deck' AND target_id = $2", user_id, deck_id)
 
@@ -375,3 +386,29 @@ async def delete_quiz(user_id: int, quiz_id: int):
     await p.execute("""
         DELETE FROM quizzes WHERE id = $1 AND deck_id IN (SELECT id FROM decks WHERE owner_id = $2)
     """, quiz_id, user_id)
+
+
+
+# --- Конспекты (.md файлы) ---
+async def get_deck_notes(deck_id: int):
+    p = await get_pool()
+    rows = await p.fetch("SELECT id, deck_id, title, created_at FROM notes WHERE deck_id = $1 ORDER BY id DESC", deck_id)
+    return [dict(r) for r in rows]
+
+async def get_note_detail(note_id: int):
+    p = await get_pool()
+    row = await p.fetchrow("SELECT * FROM notes WHERE id = $1", note_id)
+    return dict(row) if row else None
+
+async def add_note(deck_id: int, title: str, content: str):
+    p = await get_pool()
+    await p.execute(
+        "INSERT INTO notes (deck_id, title, content) VALUES ($1, $2, $3)",
+        deck_id, title, content
+    )
+
+async def delete_note(user_id: int, note_id: int):
+    p = await get_pool()
+    await p.execute("""
+        DELETE FROM notes WHERE id = $1 AND deck_id IN (SELECT id FROM decks WHERE owner_id = $2)
+    """, note_id, user_id)
