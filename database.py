@@ -324,7 +324,7 @@ async def get_due_cards(user_id: int, deck_id: int):
     query = """
         SELECT c.* FROM cards c
         LEFT JOIN user_progress up ON up.card_id = c.id AND up.user_id = $1
-        WHERE c.deck_id = $2 AND (up.next_review IS NULL OR up.next_review <= $3)
+        WHERE c.deck_id = $2 AND (up.next_review IS NULL OR up.next_review <= $3 OR up.repetitions = 0)
         ORDER BY RANDOM()
     """
     rows = await p.fetch(query, user_id, deck_id, now)

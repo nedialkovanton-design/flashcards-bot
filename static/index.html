@@ -1130,16 +1130,16 @@
         }
 
         async function sendReview(quality) {
-            if (!isPracticeAllMode) {
-                await apiRequest("/api/review", "POST", { card_id: currentCard.id, quality });
-                const stats = await apiRequest(`/api/stats/${curDeck.id}`);
-                if (stats) renderDeckStats(stats);
-            }
+            await apiRequest("/api/review", "POST", { card_id: currentCard.id, quality });
+            const stats = await apiRequest(`/api/stats/${curDeck.id}`);
+            if (stats) renderDeckStats(stats);
+
             if (quality < 3) {
                 studyQueue.push(currentCard);
             }
             nextCard();
         }
+
 
 
 
