@@ -683,7 +683,12 @@
                     <button id="btn-bulk-quiz" class="btn" onclick="bulkAddQuizzes()">Загрузить тесты</button>
                 </div>
 
-                <div id="manage-quizzes-list" style="margin-top:16px;"></div>
+                <button class="btn btn-sec" onclick="toggleBox('quizzes-db-box')">📚 База тестов (<span
+                        id="quizzes-db-count">0</span>)</button>
+                <div id="quizzes-db-box" class="hidden" style="margin-top:12px;">
+                    <div id="manage-quizzes-list"></div>
+                </div>
+
             </div>
         </div>
         <!-- ВКЛАДКА 4: КОНСПЕКТЫ (.MD ФАЙЛЫ) -->
@@ -979,6 +984,7 @@
             isPracticeAllMode = false;
             document.getElementById("practice-mode-banner").classList.add("hidden");
             document.getElementById("cards-db-box").classList.add("hidden");
+            document.getElementById("quizzes-db-box").classList.add("hidden");
 
             const [queue, allCards, quizzes, notes, stats] = await Promise.all([
                 apiRequest(`/api/study/${curDeck.id}`),
@@ -997,6 +1003,7 @@
             if (quizzes) {
                 allDeckQuizzes = quizzes;
                 document.getElementById("quiz-count-tab").innerText = quizzes.length;
+                document.getElementById("quizzes-db-count").innerText = quizzes.length;
                 resetQuizUI();
                 renderManageQuizzes();
             }
@@ -1461,7 +1468,11 @@
 
         function renderManageQuizzes() {
             const list = document.getElementById("manage-quizzes-list");
-            if (!curDeck.isOwner || allDeckQuizzes.length === 0) { list.innerHTML = ""; return; }
+            if (!curDeck.isOwner) { list.innerHTML = ""; return; }
+            if (allDeckQuizzes.length === 0) {
+                list.innerHTML = "<p style='color:var(--hint); text-align:center;'>Тестов пока нет</p>";
+                return;
+            }
             list.innerHTML = "<p style='font-size:13px; color:var(--hint);'>Вопросы в разделе:</p>" + allDeckQuizzes.map((q, i) => `
             <div class="manage-card" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                 <span style="font-size:14px;">${i + 1}. ${escapeHtml(q.question)}</span>
@@ -1469,6 +1480,7 @@
             </div>
         `).join("");
         }
+
 
         async function deleteQuizItem(id) {
             tg.showConfirm("Удалить этот тестовый вопрос?", async (ok) => {
