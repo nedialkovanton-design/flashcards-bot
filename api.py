@@ -14,7 +14,8 @@ from database import (
     add_card, add_cards_bulk, get_deck_cards, update_card, delete_card,
     get_due_cards, review_card, join_by_share_code,
     get_deck_quizzes, add_quiz, add_quizzes_bulk, delete_quiz,
-     get_deck_notes, get_note_detail, add_note, delete_note
+    get_deck_notes, get_note_detail, add_note, delete_note,
+    save_quiz_answer, get_deck_stats
 )
 
 load_dotenv()
@@ -73,6 +74,11 @@ class BulkQuizIn(BaseModel):
 class ReviewIn(BaseModel):
     card_id: int
     quality: int
+
+class QuizAnswerIn(BaseModel):
+    quiz_id: int
+    is_correct: bool
+
 
 class JoinIn(BaseModel):
     code: str
@@ -243,6 +249,18 @@ async def api_review(data: ReviewIn, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
     await review_card(uid, data.card_id, data.quality)
     return {"ok": True}
+
+@app.post("/api/quiz/answer")
+async def api_quiz_answer(data: QuizAnswerIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await save_quiz_answer(uid, data.quiz_id, data.is_correct)
+    return {"ok": True}
+
+@app.get("/api/stats/{deck_id}")
+async def api_deck_stats(deck_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    return await get_deck_stats(uid, deck_id)
+
 
 @app.post("/api/join")
 async def api_join(data: JoinIn, x_tg_data: str = Header(None)):

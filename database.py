@@ -98,6 +98,16 @@ async def init_db():
             )
         """)
         await conn.execute("""
+            CREATE TABLE IF NOT EXISTS quiz_progress (
+                user_id BIGINT,
+                quiz_id INTEGER,
+                is_correct INTEGER DEFAULT 0,
+                answered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (user_id, quiz_id)
+            )
+        """)
+
+        await conn.execute("""
             CREATE TABLE IF NOT EXISTS notes (
                 id SERIAL PRIMARY KEY,
                 deck_id INTEGER,
@@ -177,6 +187,7 @@ async def delete_sphere(user_id: int, sphere_id: int):
             if deck_ids:
                 await conn.execute("DELETE FROM user_progress WHERE card_id IN (SELECT id FROM cards WHERE deck_id = ANY($1::int[]))", deck_ids)
                 await conn.execute("DELETE FROM cards WHERE deck_id = ANY($1::int[])", deck_ids)
+                await conn.execute("DELETE FROM quiz_progress WHERE quiz_id IN (SELECT id FROM quizzes WHERE deck_id = ANY($1::int[]))", deck_ids)
                 await conn.execute("DELETE FROM quizzes WHERE deck_id = ANY($1::int[])", deck_ids)
                 await conn.execute("DELETE FROM shared_access WHERE target_type = 'deck' AND target_id = ANY($1::int[])", deck_ids)
                 await conn.execute("DELETE FROM decks WHERE sphere_id = $1", sphere_id)
@@ -232,6 +243,7 @@ async def delete_deck(user_id: int, deck_id: int):
         if is_owner:
             await conn.execute("DELETE FROM user_progress WHERE card_id IN (SELECT id FROM cards WHERE deck_id = $1)", deck_id)
             await conn.execute("DELETE FROM cards WHERE deck_id = $1", deck_id)
+            await conn.execute("DELETE FROM quiz_progress WHERE quiz_id IN (SELECT id FROM quizzes WHERE deck_id = $1)", deck_id)
             await conn.execute("DELETE FROM quizzes WHERE deck_id = $1", deck_id)
             await conn.execute("DELETE FROM shared_access WHERE target_type = 'deck' AND target_id = $1", deck_id)
             await conn.execute("DELETE FROM decks WHERE id = $1", deck_id)
@@ -412,3 +424,51 @@ async def delete_note(user_id: int, note_id: int):
     await p.execute("""
         DELETE FROM notes WHERE id = $1 AND deck_id IN (SELECT id FROM decks WHERE owner_id = $2)
     """, note_id, user_id)
+
+
+# --- Статистика и прогресс ---
+async def save_quiz_answer(user_id: int, quiz_id: int, is_correct: bool):
+    p = await get_pool()
+    await p.execute("""
+        INSERT INTO quiz_progress (user_id, quiz_id, is_correct, answered_at)
+        VALUES ($1, $2, $3, CURRENT_TIMESTAMP)
+        ON CONFLICT(user_id, quiz_id) DO UPDATE SET
+            is_correct = EXCLUDED.is_correct,
+            answered_at = CURRENT_TIMESTAMP
+    """, user_id, quiz_id, int(is_correct))
+
+async def get_deck_stats(user_id: int, deck_id: int):
+    now = datetime.utcnow()
+    p = await get_pool()
+    total_cards = await p.fetchval("SELECT COUNT(*) FROM cards WHERE deck_id = $1", deck_id) or 0
+    studied_cards = await p.fetchval("""
+        SELECT COUNT(*) FROM user_progress up
+        JOIN cards c ON c.id = up.card_id
+        WHERE up.user_id = $1 AND c.deck_id = $2 AND up.repetitions > 0
+    """, user_id, deck_id) or 0
+    due_cards = await p.fetchval("""
+        SELECT COUNT(*) FROM cards c
+        LEFT JOIN user_progress up ON up.card_id = c.id AND up.user_id = $1
+        WHERE c.deck_id = $2 AND (up.next_review IS NULL OR up.next_review <= $3)
+    """, user_id, deck_id, now) or 0
+
+    total_quizzes = await p.fetchval("SELECT COUNT(*) FROM quizzes WHERE deck_id = $1", deck_id) or 0
+    answered_quizzes = await p.fetchval("""
+        SELECT COUNT(*) FROM quiz_progress qp
+        JOIN quizzes q ON q.id = qp.quiz_id
+        WHERE qp.user_id = $1 AND q.deck_id = $2
+    """, user_id, deck_id) or 0
+    correct_quizzes = await p.fetchval("""
+        SELECT COUNT(*) FROM quiz_progress qp
+        JOIN quizzes q ON q.id = qp.quiz_id
+        WHERE qp.user_id = $1 AND q.deck_id = $2 AND qp.is_correct = 1
+    """, user_id, deck_id) or 0
+
+    return {
+        "total_cards": total_cards,
+        "studied_cards": studied_cards,
+        "due_cards": due_cards,
+        "total_quizzes": total_quizzes,
+        "answered_quizzes": answered_quizzes,
+        "correct_quizzes": correct_quizzes,
+    }
