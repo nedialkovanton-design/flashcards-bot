@@ -700,6 +700,16 @@
                         onchange="handleMdFilesUpload(event)">
                     <button class="btn" onclick="document.getElementById('md-file-input').click()">📄 Загрузить .md
                         файл(ы)</button>
+
+                    <button class="btn btn-sec" onclick="toggleBox('new-note-box')">✍️ Создать конспект вручную</button>
+                    <div id="new-note-box" class="hidden" style="margin-top:12px;">
+                        <input id="note-title-in" placeholder="Название конспекта">
+                        <textarea id="note-content-in" rows="7"
+                            placeholder="Вставьте текст из Word, статьи или напишите заметку (поддерживается Markdown)..."></textarea>
+                        <button id="btn-add-note" class="btn" onclick="addManualNote()">Сохранить конспект</button>
+                    </div>
+
+
                     <p style="font-size:12px; color:var(--hint); text-align:center; margin-top:8px;">
                         Также можно просто отправить <b>.md</b> файл документом в чат бота.
                     </p>
@@ -1520,6 +1530,28 @@
             tg.showAlert(`Загружено файлов: ${files.length}`);
             await refreshDeckData();
         }
+
+        async function addManualNote() {
+            const titleIn = document.getElementById("note-title-in");
+            const contentIn = document.getElementById("note-content-in");
+            const title = titleIn.value.trim();
+            const content = contentIn.value.trim();
+            if (!title || !content) {
+                tg.showAlert("Укажите название и текст конспекта.");
+                return;
+            }
+            const btn = document.getElementById("btn-add-note");
+            btn.disabled = true;
+            const res = await apiRequest("/api/notes", "POST", { deck_id: curDeck.id, title, content });
+            btn.disabled = false;
+            if (res && res.ok) {
+                titleIn.value = "";
+                contentIn.value = "";
+                toggleBox("new-note-box");
+                await refreshDeckData();
+            }
+        }
+
 
         async function openNoteReader(noteId) {
             const note = await apiRequest(`/api/note/${noteId}`);
