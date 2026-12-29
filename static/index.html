@@ -448,6 +448,29 @@
             border-radius: 99px;
             transition: width 0.3s ease;
         }
+
+        .note-item {
+            background: var(--btn);
+            color: var(--btn-text);
+            padding: 14px 16px;
+            border-radius: 14px;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+            font-weight: 600;
+            transition: transform 0.1s;
+        }
+
+        .note-item:active {
+            transform: scale(0.98);
+        }
+
+        .note-item .badge {
+            background: rgba(255, 255, 255, 0.2);
+            color: var(--btn-text);
+        }
     </style>
 </head>
 
@@ -1511,7 +1534,7 @@
                 return;
             }
             list.innerHTML = allDeckNotes.map(n => `
-            <div class="card-item" onclick="openNoteReader(${n.id})">
+                        <div class="note-item" onclick="openNoteReader(${n.id})">
                 <span>📄 ${escapeHtml(n.title)}</span>
                 <span class="badge">Открыть</span>
             </div>
