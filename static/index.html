@@ -887,6 +887,14 @@
             const lang = document.getElementById(langSelectId).value || "en-US";
             return `language:${lang}`;
         }
+        function toggleBox(id) { document.getElementById(id).classList.toggle("hidden"); }
+        function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+        function pickEmoji(inputId, el) {
+            document.getElementById(inputId).value = el.innerText;
+            el.parentElement.querySelectorAll(".emoji-opt").forEach(item => item.classList.remove("active"));
+            el.classList.add("active");
+        }
+
 
         // --- СФЕРЫ ---
         async function loadSpheres() {
