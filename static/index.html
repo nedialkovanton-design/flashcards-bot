@@ -559,8 +559,8 @@
                 <div class="progress-track">
                     <div id="stat-quiz-bar" class="progress-fill" style="width:0%; background:#10b981;"></div>
                 </div>
-                <button class="btn btn-sec" style="margin-top:12px;" onclick="switchDeckTab('quiz')">Перейти к тестам
-                    →</button>
+                <button class="btn" style="margin-top:12px;" onclick="switchDeckTab('quiz')">Перейти к тестам →</button>
+
             </div>
             <button class="btn btn-danger" style="margin-top:8px;" onclick="confirmResetDeckProgress()">🗑 Сбросить
                 прогресс раздела</button>
@@ -673,8 +673,8 @@
                 </div>
                 <input type="file" id="nlm-quiz-input" accept=".csv" class="hidden"
                     onchange="handleNotebookLmCsvUpload(event)">
-                <button class="btn" onclick="document.getElementById('nlm-quiz-input').click()">📄 Импорт теста из
-                    NotebookLM (.csv)</button>
+                <button class="btn btn-sec" onclick="document.getElementById('nlm-quiz-input').click()">📄 Импорт теста
+                    из NotebookLM (.csv)</button>
 
                 <button class="btn btn-sec" onclick="toggleBox('bulk-quiz-box')">📥 Импорт тестов списком</button>
                 <div id="bulk-quiz-box" class="hidden" style="margin-top:12px;">
