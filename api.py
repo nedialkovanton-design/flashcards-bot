@@ -39,6 +39,8 @@ def verify_telegram_user(init_data: str) -> int:
 class SphereIn(BaseModel):
     title: str
     icon: str = "📁"
+    mode: str = "general"
+
 
 class DeckIn(BaseModel):
     sphere_id: int
@@ -94,14 +96,15 @@ async def api_get_spheres(x_tg_data: str = Header(None)):
 @app.post("/api/spheres")
 async def api_create_sphere(data: SphereIn, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
-    await create_sphere(uid, data.title, data.icon)
+    await create_sphere(uid, data.title, data.icon, data.mode)
     return {"ok": True}
 
 @app.put("/api/spheres/{sphere_id}")
 async def api_update_sphere(sphere_id: int, data: SphereIn, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
-    await update_sphere(uid, sphere_id, data.title, data.icon)
+    await update_sphere(uid, sphere_id, data.title, data.icon, data.mode)
     return {"ok": True}
+
 
 @app.delete("/api/spheres/{sphere_id}")
 async def api_delete_sphere(sphere_id: int, x_tg_data: str = Header(None)):

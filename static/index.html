@@ -521,6 +521,20 @@
 
             </select>
             <input id="sphere-title" placeholder="Название сферы (напр. Акушерство)">
+            <select id="sphere-mode" onchange="toggleLangSelect('sphere-mode', 'sphere-lang-box')">
+                <option value="general">🩺 Общая / Медицина (без озвучки)</option>
+                <option value="language">🗣️ Иностранный язык (озвучка + реверс)</option>
+            </select>
+            <div id="sphere-lang-box" class="hidden">
+                <select id="sphere-lang">
+                    <option value="en-US">🇬🇧 Английский (English)</option>
+                    <option value="de-DE">🇩🇪 Немецкий (Deutsch)</option>
+                    <option value="fr-FR">🇫🇷 Французский (Français)</option>
+                    <option value="es-ES">🇪🇸 Испанский (Español)</option>
+                    <option value="it-IT">🇮🇹 Итальянский (Italiano)</option>
+                </select>
+            </div>
+
             <button id="btn-create-sphere" class="btn" onclick="createSphere()">Создать</button>
         </div>
 
@@ -617,6 +631,14 @@
             </div>
 
             <div id="study-area">
+                <div id="lang-controls" class="hidden" style="display:flex; gap:8px; margin-bottom:8px;">
+                    <button type="button" class="icon-btn" style="flex:1; padding:10px; font-weight:600;"
+                        onclick="speakCurrentCard()">🔊 Озвучить</button>
+                    <button type="button" id="btn-reverse-cards" class="icon-btn"
+                        style="flex:1; padding:10px; font-weight:600;" onclick="toggleReverseCards()">⇄ Слово →
+                        Перевод</button>
+                </div>
+
                 <div class="flashcard" onclick="revealCard()">
                     <img id="card-img" class="hidden" src="">
                     <div id="card-front" class="front-text"></div>
@@ -789,6 +811,20 @@
             </div>
 
             <input id="edit-sphere-title" placeholder="Название сферы">
+            <select id="edit-sphere-mode" onchange="toggleLangSelect('edit-sphere-mode', 'edit-sphere-lang-box')">
+                <option value="general">🩺 Общая / Медицина (без озвучки)</option>
+                <option value="language">🗣️ Иностранный язык (озвучка + реверс)</option>
+            </select>
+            <div id="edit-sphere-lang-box" class="hidden">
+                <select id="edit-sphere-lang">
+                    <option value="en-US">🇬🇧 Английский (English)</option>
+                    <option value="de-DE">🇩🇪 Немецкий (Deutsch)</option>
+                    <option value="fr-FR">🇫🇷 Французский (Français)</option>
+                    <option value="es-ES">🇪🇸 Испанский (Español)</option>
+                    <option value="it-IT">🇮🇹 Итальянский (Italiano)</option>
+                </select>
+            </div>
+
             <button class="btn" onclick="saveSphereEdit()">Сохранить</button>
             <button class="btn btn-sec" onclick="closeModal('modal-sphere')">Отмена</button>
         </div>
@@ -837,21 +873,20 @@
             }
         }
 
-        let curSphere = { id: null, rawTitle: "", icon: "", code: "", isOwner: true };
-        let curDeck = { id: null, title: "", code: "", isOwner: true };
-        let studyQueue = [];
-        let allDeckCards = [];
-        let currentCard = null;
-        let editingCardId = null;
+        let curSphere = { id: null, rawTitle: "", icon: "", code: "", isOwner: true, mode: "general" };
+        let isReversedCards = false;
 
-        function toggleBox(id) { document.getElementById(id).classList.toggle("hidden"); }
-        function pickEmoji(inputId, el) {
-            document.getElementById(inputId).value = el.innerText;
-            el.parentElement.querySelectorAll(".emoji-opt").forEach(item => item.classList.remove("active"));
-            el.classList.add("active");
+        function toggleLangSelect(modeSelectId, boxId) {
+            const isLang = document.getElementById(modeSelectId).value === "language";
+            document.getElementById(boxId).classList.toggle("hidden", !isLang);
         }
 
-        function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
+        function getSphereModeValue(modeSelectId, langSelectId) {
+            const base = document.getElementById(modeSelectId).value;
+            if (base !== "language") return "general";
+            const lang = document.getElementById(langSelectId).value || "en-US";
+            return `language:${lang}`;
+        }
 
         // --- СФЕРЫ ---
         async function loadSpheres() {
@@ -859,21 +894,22 @@
             if (!spheres) return;
             const list = document.getElementById("spheres-list");
             list.innerHTML = spheres.map(s => `
-            <div class="card-item" onclick='openDecks(${s.id}, ${JSON.stringify(s.title)}, ${JSON.stringify(s.icon)}, "${s.share_code}", ${s.is_owner})'>
+            <div class="card-item" onclick='openDecks(${s.id}, ${JSON.stringify(s.title)}, ${JSON.stringify(s.icon)}, "${s.share_code}", ${s.is_owner}, ${JSON.stringify(s.mode || "general")})'>
                 <span>${s.icon} ${s.title}</span>
-                <span class="badge">${s.is_owner ? 'Моя' : 'Общая'}</span>
+                <span class="badge">${(s.mode || "").startsWith("language") ? "🗣️ Язык • " : ""}${s.is_owner ? 'Моя' : 'Общая'}</span>
             </div>
         `).join("");
         }
 
         async function createSphere() {
-            const icon = document.getElementById("sphere-icon").value.trim() || "📁";
             const titleInput = document.getElementById("sphere-title");
             const title = titleInput.value.trim();
+            const icon = document.getElementById("sphere-icon").value.trim() || "📁";
+            const mode = getSphereModeValue("sphere-mode", "sphere-lang");
             if (!title) return;
             const btn = document.getElementById("btn-create-sphere");
             btn.disabled = true;
-            const res = await apiRequest("/api/spheres", "POST", { title, icon });
+            const res = await apiRequest("/api/spheres", "POST", { title, icon, mode });
             btn.disabled = false;
             if (res && res.ok) {
                 titleInput.value = "";
@@ -885,21 +921,31 @@
         function openEditSphereModal() {
             document.getElementById("edit-sphere-title").value = curSphere.rawTitle;
             document.getElementById("edit-sphere-icon").value = curSphere.icon;
+            const isLang = (curSphere.mode || "").startsWith("language");
+            document.getElementById("edit-sphere-mode").value = isLang ? "language" : "general";
+            document.getElementById("edit-sphere-lang-box").classList.toggle("hidden", !isLang);
+            if (isLang) {
+                const langCode = curSphere.mode.split(":")[1] || "en-US";
+                document.getElementById("edit-sphere-lang").value = langCode;
+            }
             document.getElementById("modal-sphere").classList.remove("hidden");
         }
 
         async function saveSphereEdit() {
-            const icon = document.getElementById("sphere-icon").value.trim() || "📁";
             const title = document.getElementById("edit-sphere-title").value.trim();
+            const icon = document.getElementById("edit-sphere-icon").value.trim() || "📁";
+            const mode = getSphereModeValue("edit-sphere-mode", "edit-sphere-lang");
             if (!title) return;
-            const res = await apiRequest(`/api/spheres/${curSphere.id}`, "PUT", { title, icon });
+            const res = await apiRequest(`/api/spheres/${curSphere.id}`, "PUT", { title, icon, mode });
             if (res && res.ok) {
                 curSphere.rawTitle = title;
                 curSphere.icon = icon;
+                curSphere.mode = mode;
                 document.getElementById("current-sphere-title").innerText = `${icon} ${title}`;
                 closeModal("modal-sphere");
             }
         }
+
 
         function confirmDeleteSphere() {
             const msg = curSphere.isOwner
@@ -933,8 +979,8 @@
         }
 
         // --- РАЗДЕЛЫ ---
-        async function openDecks(id, rawTitle, icon, code, isOwner) {
-            curSphere = { id, rawTitle, icon, code, isOwner: Boolean(isOwner) };
+        async function openDecks(id, rawTitle, icon, code, isOwner, mode = "general") {
+            curSphere = { id, rawTitle, icon, code, isOwner: Boolean(isOwner), mode: mode || "general" };
             document.getElementById("view-spheres").classList.add("hidden");
             document.getElementById("view-study").classList.add("hidden");
             document.getElementById("view-decks").classList.remove("hidden");
@@ -1020,6 +1066,11 @@
             document.getElementById("current-deck-title").innerText = title;
             document.getElementById("deck-share-badge").innerText = "Код: " + code;
             document.getElementById("add-note-section").classList.toggle("hidden", !curDeck.isOwner);
+            isReversedCards = false;
+            const isLangSphere = (curSphere.mode || "").startsWith("language");
+            document.getElementById("lang-controls").classList.toggle("hidden", !isLangSphere);
+            document.getElementById("btn-reverse-cards").innerText = "⇄ Слово → Перевод";
+
             document.getElementById("btn-edit-deck").classList.toggle("hidden", !curDeck.isOwner);
             document.getElementById("add-card-section").classList.toggle("hidden", !curDeck.isOwner);
             document.getElementById("add-quiz-section").classList.toggle("hidden", !curDeck.isOwner);
@@ -1187,8 +1238,10 @@
             } else {
                 img.classList.add("hidden");
             }
-            document.getElementById("card-front").innerHTML = parseMarkdown(currentCard.front_text);
-            document.getElementById("card-back").innerHTML = parseMarkdown(currentCard.back_text);
+            const frontVal = isReversedCards ? currentCard.back_text : currentCard.front_text;
+            const backVal = isReversedCards ? currentCard.front_text : currentCard.back_text;
+            document.getElementById("card-front").innerHTML = parseMarkdown(frontVal);
+            document.getElementById("card-back").innerHTML = parseMarkdown(backVal);
             document.getElementById("card-back").classList.add("hidden");
             document.getElementById("reveal-btn").classList.remove("hidden");
             document.getElementById("rate-buttons").classList.add("hidden");
@@ -1199,6 +1252,35 @@
             document.getElementById("reveal-btn").classList.add("hidden");
             document.getElementById("rate-buttons").classList.remove("hidden");
         }
+        function toggleReverseCards() {
+            isReversedCards = !isReversedCards;
+            document.getElementById("btn-reverse-cards").innerText =
+                isReversedCards ? "⇄ Перевод → Слово" : "⇄ Слово → Перевод";
+            if (currentCard) {
+                const frontVal = isReversedCards ? currentCard.back_text : currentCard.front_text;
+                const backVal = isReversedCards ? currentCard.front_text : currentCard.back_text;
+                document.getElementById("card-front").innerHTML = parseMarkdown(frontVal);
+                document.getElementById("card-back").innerHTML = parseMarkdown(backVal);
+            }
+        }
+
+        function speakCurrentCard() {
+            if (!currentCard || !("speechSynthesis" in window)) {
+                tg.showAlert("Озвучка не поддерживается на этом устройстве.");
+                return;
+            }
+            window.speechSynthesis.cancel();
+            // Озвучиваем иностранное слово (всегда front_text, даже если включен реверс)
+            const cleanText = currentCard.front_text
+                .replace(/[*_`#>|\[\]]/g, " ")
+                .replace(/\s+/g, " ")
+                .trim();
+            const utterance = new SpeechSynthesisUtterance(cleanText);
+            utterance.lang = (curSphere.mode || "").split(":")[1] || "en-US";
+            utterance.rate = 0.95;
+            window.speechSynthesis.speak(utterance);
+        }
+
 
         async function sendReview(quality) {
             await apiRequest("/api/review", "POST", { card_id: currentCard.id, quality });

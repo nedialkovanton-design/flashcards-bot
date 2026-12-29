@@ -42,10 +42,13 @@ async def init_db():
                 owner_id BIGINT,
                 title TEXT NOT NULL,
                 icon TEXT DEFAULT '📁',
+                mode TEXT DEFAULT 'general',
                 share_code TEXT UNIQUE,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+        await conn.execute("ALTER TABLE spheres ADD COLUMN IF NOT EXISTS mode TEXT DEFAULT 'general'")
+
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS decks (
                 id SERIAL PRIMARY KEY,
@@ -163,20 +166,21 @@ async def get_user_spheres(user_id: int):
     rows = await p.fetch(query, user_id)
     return [dict(r) for r in rows]
 
-async def create_sphere(user_id: int, title: str, icon: str):
+async def create_sphere(user_id: int, title: str, icon: str, mode: str = "general"):
     share_code = "SPH-" + secrets.token_hex(3).upper()
     p = await get_pool()
     await p.execute(
-        "INSERT INTO spheres (owner_id, title, icon, share_code) VALUES ($1, $2, $3, $4)",
-        user_id, title, icon, share_code
+        "INSERT INTO spheres (owner_id, title, icon, mode, share_code) VALUES ($1, $2, $3, $4, $5)",
+        user_id, title, icon, mode, share_code
     )
 
-async def update_sphere(user_id: int, sphere_id: int, title: str, icon: str):
+async def update_sphere(user_id: int, sphere_id: int, title: str, icon: str, mode: str = "general"):
     p = await get_pool()
     await p.execute(
-        "UPDATE spheres SET title = $1, icon = $2 WHERE id = $3 AND owner_id = $4",
-        title, icon, sphere_id, user_id
+        "UPDATE spheres SET title = $1, icon = $2, mode = $3 WHERE id = $4 AND owner_id = $5",
+        title, icon, mode, sphere_id, user_id
     )
+
 
 async def delete_sphere(user_id: int, sphere_id: int):
     p = await get_pool()
