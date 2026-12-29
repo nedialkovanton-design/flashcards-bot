@@ -593,9 +593,10 @@
 
             <div id="empty-study" class="hidden" style="text-align:center; padding: 22px 0; color: var(--hint);">
                 🎉 На сегодня все карточки в этом разделе повторены!
+                <button id="btn-practice-all" class="btn" style="margin-top:12px;" onclick="startPracticeAllCards()">🔄
+                    Повторить все карточки заново</button>
             </div>
-            <button id="btn-practice-all" class="btn" style="margin-top:12px;" onclick="startPracticeAllCards()">🔄
-                Повторить все карточки заново</button>
+
             <div style="margin-top:18px; border-top:1px solid rgba(128,128,128,0.2); padding-top:14px;">
                 <button class="btn btn-sec" onclick="toggleBox('cards-db-box')">📚 База карточек (<span
                         id="cards-db-count">0</span>)</button>
@@ -1097,12 +1098,12 @@
         }
 
         function nextCard() {
-            document.getElementById("btn-practice-all").classList.toggle("hidden", allDeckCards.length === 0);
             if (studyQueue.length === 0) {
                 isPracticeAllMode = false;
                 document.getElementById("practice-mode-banner").classList.add("hidden");
                 document.getElementById("study-area").classList.add("hidden");
                 document.getElementById("empty-study").classList.remove("hidden");
+                document.getElementById("btn-practice-all").classList.toggle("hidden", allDeckCards.length === 0);
                 return;
             }
             document.getElementById("study-area").classList.remove("hidden");
