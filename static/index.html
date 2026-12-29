@@ -458,6 +458,7 @@
             display: flex;
             justify-content: space-between;
             align-items: center;
+            gap: 12px;
             cursor: pointer;
             font-weight: 600;
             transition: transform 0.1s;
@@ -467,9 +468,25 @@
             transform: scale(0.98);
         }
 
+        .note-item-icon {
+            flex-shrink: 0;
+            font-size: 18px;
+            line-height: 1;
+        }
+
+        .note-item-title {
+            flex: 1;
+            min-width: 0;
+            text-align: left;
+            line-height: 1.35;
+            word-break: break-word;
+        }
+
         .note-item .badge {
+            flex-shrink: 0;
             background: rgba(255, 255, 255, 0.2);
             color: var(--btn-text);
+            white-space: nowrap;
         }
     </style>
 </head>
@@ -1534,11 +1551,13 @@
                 return;
             }
             list.innerHTML = allDeckNotes.map(n => `
-                        <div class="note-item" onclick="openNoteReader(${n.id})">
-                <span>📄 ${escapeHtml(n.title)}</span>
+            <div class="note-item" onclick="openNoteReader(${n.id})">
+                <span class="note-item-icon">📄</span>
+                <span class="note-item-title">${escapeHtml(n.title)}</span>
                 <span class="badge">Открыть</span>
             </div>
         `).join("");
+
         }
 
         async function handleMdFilesUpload(event) {
