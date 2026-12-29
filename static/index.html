@@ -591,11 +591,19 @@
                 </div>
             </div>
 
+
+
             <div id="empty-study" class="hidden" style="text-align:center; padding: 22px 0; color: var(--hint);">
                 🎉 На сегодня все карточки в этом разделе повторены!
-                <button id="btn-practice-all" class="btn" style="margin-top:12px;" onclick="startPracticeAllCards()">🔄
-                    Повторить все карточки заново</button>
             </div>
+
+            <button id="btn-practice-all" class="btn hidden" style="margin-top:12px;"
+                onclick="startPracticeAllCards()">🔄 Повторить все карточки заново</button>
+
+
+
+
+
 
             <div style="margin-top:18px; border-top:1px solid rgba(128,128,128,0.2); padding-top:14px;">
                 <button class="btn btn-sec" onclick="toggleBox('cards-db-box')">📚 База карточек (<span
@@ -1015,6 +1023,11 @@
             document.getElementById("stat-quiz-text").innerText =
                 `Верно решено: ${stats.correct_quizzes} из ${stats.total_quizzes} (отвечено: ${stats.answered_quizzes})`;
             document.getElementById("stat-quiz-bar").style.width = `${quizPct}%`;
+            const allDone = stats.total_cards > 0 && stats.studied_cards >= stats.total_cards && !isPracticeAllMode;
+            if (allDone) {
+                document.getElementById("btn-practice-all").classList.remove("hidden");
+            }
+
         }
 
         function confirmResetDeckProgress() {
