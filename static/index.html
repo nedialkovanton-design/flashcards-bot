@@ -196,6 +196,8 @@
             </div>
 
             <div id="add-card-section" style="margin-top:20px; border-top:1px solid rgba(128,128,128,0.2); padding-top:14px;">
+                 <input type="file" id="nlm-cards-input" accept=".csv" class="hidden" onchange="handleNotebookLmCardsCsvUpload(event)">
+                <button class="btn" onclick="document.getElementById('nlm-cards-input').click()">📄 Импорт карточек из NotebookLM (.csv)</button>
                 <button class="btn btn-sec" onclick="toggleBox('new-card-box')">+ Добавить карточку текстом</button>
                 <div id="new-card-box" class="hidden" style="margin-top:12px;">
                     <textarea id="card-front-in" rows="2" placeholder="Вопрос / Термин"></textarea>
@@ -802,10 +804,12 @@
         }
     }
 
-    function cleanLatexText(str) {
+        function cleanLatexText(str) {
         if (!str) return "";
         return str
+            .replace(/\\\(|\\\)/g, "")
             .replace(/\\text\{([^}]*)\}/g, "$1")
+            .replace(/\\rightarrow/g, "→")
             .replace(/\\approx/g, "≈")
             .replace(/\\ge/g, "≥")
             .replace(/\\le/g, "≤")
@@ -816,6 +820,7 @@
             .replace(/\$/g, "")
             .trim();
     }
+
 
     function parseCsvRows(text) {
         const rows = [];
@@ -888,6 +893,39 @@
             await refreshDeckData();
         }
     }
+
+        async function handleNotebookLmCardsCsvUpload(event) {
+        const file = event.target.files?.[0];
+        if (!file) return;
+        const text = await file.text();
+        event.target.value = "";
+
+        const rows = parseCsvRows(text);
+        const cards = [];
+        for (const cols of rows) {
+            if (cols.length < 2) continue;
+            const col0 = (cols[0] || "").trim();
+            if (!col0 || col0.startsWith("#") || col0 === "Front" || col0 === "Question") continue;
+
+            const front = cleanLatexText(col0);
+            const back = cleanLatexText(cols[1]);
+            if (front && back) {
+                cards.push({ front, back });
+            }
+        }
+
+        if (cards.length === 0) {
+            tg.showAlert("Не удалось распознать карточки в файле.");
+            return;
+        }
+
+        const res = await apiRequest("/api/cards/bulk", "POST", { deck_id: curDeck.id, cards });
+        if (res && res.ok) {
+            tg.showAlert(`Из NotebookLM загружено карточек: ${res.count}`);
+            await refreshDeckData();
+        }
+    }
+
 
 
     async function bulkAddQuizzes() {
