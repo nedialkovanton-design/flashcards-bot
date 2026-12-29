@@ -472,3 +472,15 @@ async def get_deck_stats(user_id: int, deck_id: int):
         "answered_quizzes": answered_quizzes,
         "correct_quizzes": correct_quizzes,
     }
+
+async def reset_deck_progress(user_id: int, deck_id: int):
+    p = await get_pool()
+    async with p.acquire() as conn:
+        await conn.execute("""
+            DELETE FROM user_progress
+            WHERE user_id = $1 AND card_id IN (SELECT id FROM cards WHERE deck_id = $2)
+        """, user_id, deck_id)
+        await conn.execute("""
+            DELETE FROM quiz_progress
+            WHERE user_id = $1 AND quiz_id IN (SELECT id FROM quizzes WHERE deck_id = $2)
+        """, user_id, deck_id)

@@ -15,7 +15,7 @@ from database import (
     get_due_cards, review_card, join_by_share_code,
     get_deck_quizzes, add_quiz, add_quizzes_bulk, delete_quiz,
     get_deck_notes, get_note_detail, add_note, delete_note,
-    save_quiz_answer, get_deck_stats
+    save_quiz_answer, get_deck_stats, reset_deck_progress
 )
 
 load_dotenv()
@@ -260,6 +260,12 @@ async def api_quiz_answer(data: QuizAnswerIn, x_tg_data: str = Header(None)):
 async def api_deck_stats(deck_id: int, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
     return await get_deck_stats(uid, deck_id)
+
+@app.delete("/api/stats/{deck_id}")
+async def api_reset_deck_stats(deck_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await reset_deck_progress(uid, deck_id)
+    return {"ok": True}
 
 
 @app.post("/api/join")
