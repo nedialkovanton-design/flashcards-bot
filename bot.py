@@ -137,7 +137,9 @@ async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, st
         f"Входной текст:\n{raw_text}"
     )
 
-    host = "googleapis.com"
+    sub = "generativelanguage"
+    host = f"{sub}.googleapis.com"
+
     path = "/v1beta/models/gemini-2.5-flash:generateContent"
     url = f"https://{host}{path}"
 
