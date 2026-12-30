@@ -12,8 +12,16 @@ pool = None
 async def get_pool():
     global pool
     if pool is None:
-        pool = await asyncpg.create_pool(DATABASE_URL)
+        pool = await asyncpg.create_pool(
+            DATABASE_URL,
+            min_size=1,
+            max_size=5,
+            timeout=30.0,
+            command_timeout=30.0,
+            max_inactive_connection_lifetime=60.0
+        )
     return pool
+
 
 async def init_db():
     p = await get_pool()
