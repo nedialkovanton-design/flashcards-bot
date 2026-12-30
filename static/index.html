@@ -547,8 +547,9 @@
         <h2 id="current-sphere-title"></h2>
         <button id="btn-sphere-mix" class="btn hidden" style="margin-bottom:12px;" onclick="openSphereMix()">🔀 Микс
             флешкарт из всех разделов</button>
-        <button id="btn-sphere-quiz-mix" class="btn btn-sec hidden" style="margin-bottom:12px; margin-top:0;"
+        <button id="btn-sphere-quiz-mix" class="btn hidden" style="margin-bottom:12px; margin-top:0;"
             onclick="openSphereQuizMix()">📝 Микс тестов из всех разделов</button>
+
 
         <div id="decks-list"></div>
 
@@ -1001,11 +1002,11 @@
             const totalSphereCards = decks.reduce((sum, d) => sum + (d.total_cards || 0), 0);
             const mixBtn = document.getElementById("btn-sphere-mix");
             mixBtn.classList.toggle("hidden", totalSphereCards === 0);
-            mixBtn.innerText = `🔀 Пройти микс из всех разделов (${totalSphereCards} карт.)`;
+            mixBtn.innerText = `🔀 Пройти микс флешкарт из всех разделов (${totalSphereCards} карт.)`;
             const totalSphereQuizzes = decks.reduce((sum, d) => sum + (d.total_quizzes || 0), 0);
             const quizMixBtn = document.getElementById("btn-sphere-quiz-mix");
             quizMixBtn.classList.toggle("hidden", totalSphereQuizzes === 0);
-            quizMixBtn.innerText = `📝 Микс тестов из всех разделов (${totalSphereQuizzes} вопр.)`;
+            quizMixBtn.innerText = `📝 Пройти микс тестов из всех разделов (${totalSphereQuizzes} вопр.)`;
 
 
             document.getElementById("decks-list").innerHTML = decks.map(d => `
