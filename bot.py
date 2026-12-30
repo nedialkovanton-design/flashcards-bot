@@ -5,7 +5,7 @@ from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
 from dotenv import load_dotenv
 from database import (
     register_user, is_user_allowed, create_invite, use_invite,
-    get_active_deck, add_card, add_note
+    get_active_deck, add_card, add_cards_bulk, add_note
 )
 
 load_dotenv()
@@ -113,3 +113,65 @@ async def handle_md_document(message: types.Message):
 
     await add_note(active_deck[0], title, content)
     await message.answer(f"📄 Конспект **«{title}»** сохранён в раздел **«{active_deck[1]}»**!", parse_mode="Markdown")
+
+import re
+
+# Быстрое добавление словаря / списка карточек текстом через чат
+@dp.message(F.text & ~F.text.startswith("/start") & ~F.text.startswith("/invite"))
+async def handle_text_words(message: types.Message):
+    if not await is_user_allowed(message.from_user.id):
+        return
+
+    raw_text = message.text or ""
+    if raw_text.startswith("/words"):
+        raw_text = raw_text.replace("/words", "", 1).strip()
+
+    if not raw_text:
+        await message.answer(
+            "Отправьте список слов (каждая пара с новой строки) в формате:\n"
+            "`word | перевод`\n"
+            "или\n"
+            "`word - перевод`\n\n"
+            "Можно добавить пример после `||`:\n"
+            "`word | перевод || Example sentence`",
+            parse_mode="Markdown"
+        )
+        return
+
+    pairs = []
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        # Убираем возможную нумерацию в начале строки (например, "1. " или "- ")
+        line = re.sub(r"^(?:\d+[\.\)]\s*|[\-\•\*]\s+)", "", line)
+
+        if "|" in line:
+            front, back = [p.strip() for p in line.split("|", 1)]
+        else:
+            # Разделяем по длинному тире (—, –) или дефису с пробелами по бокам (" - ")
+            parts = re.split(r"\s+(?:—|–|-)\s+", line, maxsplit=1)
+            if len(parts) != 2:
+                continue
+            front, back = parts[0].strip(), parts[1].strip()
+
+        if front and back:
+            # Если передан пример через "||", красиво оформляем его с новой строки курсивом
+            if "||" in back:
+                trans, example = [p.strip() for p in back.split("||", 1)]
+                back = f"{trans}\n\n*{example}*"
+            pairs.append((front, back))
+
+    if not pairs:
+        return
+
+    active_deck = await get_active_deck(message.from_user.id)
+    if not active_deck:
+        await message.answer("Сначала откройте нужный раздел в Mini App, чтобы бот знал, куда сохранить слова.")
+        return
+
+    await add_cards_bulk(active_deck[0], pairs)
+    await message.answer(
+        f"✅ Добавлено карточек в раздел **«{active_deck[1]}»**: **{len(pairs)}** шт.",
+        parse_mode="Markdown"
+    )
