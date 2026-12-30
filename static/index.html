@@ -1002,11 +1002,11 @@
             const totalSphereCards = decks.reduce((sum, d) => sum + (d.total_cards || 0), 0);
             const mixBtn = document.getElementById("btn-sphere-mix");
             mixBtn.classList.toggle("hidden", totalSphereCards === 0);
-            mixBtn.innerText = `🔀 Пройти микс флешкарт из всех разделов (${totalSphereCards} карт.)`;
+            mixBtn.innerText = `🔀 Пройти микс флешкарт из всех разделов`;
             const totalSphereQuizzes = decks.reduce((sum, d) => sum + (d.total_quizzes || 0), 0);
             const quizMixBtn = document.getElementById("btn-sphere-quiz-mix");
             quizMixBtn.classList.toggle("hidden", totalSphereQuizzes === 0);
-            quizMixBtn.innerText = `📝 Пройти микс тестов из всех разделов (${totalSphereQuizzes} вопр.)`;
+            quizMixBtn.innerText = `📝 Пройти микс тестов из всех разделов`;
 
 
             document.getElementById("decks-list").innerHTML = decks.map(d => `
