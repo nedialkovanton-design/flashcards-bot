@@ -1,4 +1,7 @@
 import os
+import re
+import json
+import httpx
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart, CommandObject, Command
 from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
@@ -13,6 +16,8 @@ load_dotenv()
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 ADMIN_ID = int(os.getenv("ADMIN_ID", 0))
 WEBAPP_URL = os.getenv("WEBAPP_URL", "")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+
 
 bot = Bot(token=BOT_TOKEN)
 dp = Dispatcher()
@@ -116,53 +121,66 @@ async def handle_md_document(message: types.Message):
 
 import re
 
-# Быстрое добавление словаря / списка карточек текстом через чат
+async def generate_vocab_cards_gemini(raw_text: str) -> list[tuple[str, str]]:
+    if not GEMINI_API_KEY:
+        return []
+
+    prompt = (
+        "Ты помогаешь учить иностранные языки. Пользователь прислал слово, фразу или список слов.\n"
+        "Для КАЖДОГО слова или фразы составь учебную флешкарту и верни СТРОГО JSON-массив объектов вида:\n"
+        '[{"front": "слово [транскрипция]", "back": "**перевод на русский**\\n\\n• *Пример 1 на языке оригинала* — перевод примера\\n• *Пример 2 на языке оригинала* — перевод примера"}]\n'
+        "Правила:\n"
+        "1. Определи язык автоматически (английский, немецкий, французский, испанский и т.д.).\n"
+        "2. В поле front укажи исходное слово/фразу (с транскрипцией в квадратных скобках, если уместно, или с артиклем для существительных немецкого/французского).\n"
+        "3. В поле back укажи 2-3 основных перевода жирным шрифтом, затем 2 естественных примера употребления курсивом с переводом на русский.\n"
+        "4. Верни ТОЛЬКО валидный JSON без markdown-обёрток и без лишнего текста.\n\n"
+        f"Входной текст:\n{raw_text}"
+    )
+
+    url = "https://googleapis.com"
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY
+    }
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.3,
+            "responseMimeType": "application/json"
+        }
+    }
+
+    try:
+        async with httpx.AsyncClient(timeout=25.0) as client:
+            resp = await client.post(url, headers=headers, json=payload)
+            if resp.status_code != 200:
+                return []
+            data = resp.json()
+            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
+            items = json.loads(text)
+            return [
+                (item["front"].strip(), item["back"].strip())
+                for item in items if item.get("front") and item.get("back")
+            ]
+    except Exception:
+        return []
+
 @dp.message(F.text & ~F.text.startswith("/start") & ~F.text.startswith("/invite"))
 async def handle_text_words(message: types.Message):
     if not await is_user_allowed(message.from_user.id):
         return
 
-    raw_text = message.text or ""
+    raw_text = (message.text or "").strip()
     if raw_text.startswith("/words"):
         raw_text = raw_text.replace("/words", "", 1).strip()
 
     if not raw_text:
         await message.answer(
-            "Отправьте список слов (каждая пара с новой строки) в формате:\n"
-            "`word | перевод`\n"
-            "или\n"
-            "`word - перевод`\n\n"
-            "Можно добавить пример после `||`:\n"
-            "`word | перевод || Example sentence`",
+            "Отправьте слово, фразу или список слов (каждое с новой строки) — я сам подберу перевод, транскрипцию и примеры.\n\n"
+            "Также можно задать свой перевод вручную в формате:\n`слово | перевод || пример`",
             parse_mode="Markdown"
         )
-        return
-
-    pairs = []
-    for line in raw_text.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        # Убираем возможную нумерацию в начале строки (например, "1. " или "- ")
-        line = re.sub(r"^(?:\d+[\.\)]\s*|[\-\•\*]\s+)", "", line)
-
-        if "|" in line:
-            front, back = [p.strip() for p in line.split("|", 1)]
-        else:
-            # Разделяем по длинному тире (—, –) или дефису с пробелами по бокам (" - ")
-            parts = re.split(r"\s+(?:—|–|-)\s+", line, maxsplit=1)
-            if len(parts) != 2:
-                continue
-            front, back = parts[0].strip(), parts[1].strip()
-
-        if front and back:
-            # Если передан пример через "||", красиво оформляем его с новой строки курсивом
-            if "||" in back:
-                trans, example = [p.strip() for p in back.split("||", 1)]
-                back = f"{trans}\n\n*{example}*"
-            pairs.append((front, back))
-
-    if not pairs:
         return
 
     active_deck = await get_active_deck(message.from_user.id)
@@ -170,8 +188,55 @@ async def handle_text_words(message: types.Message):
         await message.answer("Сначала откройте нужный раздел в Mini App, чтобы бот знал, куда сохранить слова.")
         return
 
-    await add_cards_bulk(active_deck[0], pairs)
-    await message.answer(
-        f"✅ Добавлено карточек в раздел **«{active_deck[1]}»**: **{len(pairs)}** шт.",
+    manual_pairs = []
+    lines = [l.strip() for l in raw_text.splitlines() if l.strip()]
+    all_manual = True
+
+    for line in lines:
+        clean_line = re.sub(r"^(?:\d+[\.\)]\s*|[\-\•\*]\s+)", "", line)
+        if "|" in clean_line:
+            front, back = [p.strip() for p in clean_line.split("|", 1)]
+        else:
+            parts = re.split(r"\s+(?:—|–|-)\s+", clean_line, maxsplit=1)
+            if len(parts) == 2:
+                front, back = parts[0].strip(), parts[1].strip()
+            else:
+                all_manual = False
+                break
+
+        if front and back:
+            if "||" in back:
+                trans, example = [p.strip() for p in back.split("||", 1)]
+                back = f"{trans}\n\n*{example}*"
+            manual_pairs.append((front, back))
+        else:
+            all_manual = False
+            break
+
+    if all_manual and manual_pairs:
+        await add_cards_bulk(active_deck[0], manual_pairs)
+        await message.answer(
+            f"✅ Добавлено карточек в раздел **«{active_deck[1]}»**: **{len(manual_pairs)}** шт.",
+            parse_mode="Markdown"
+        )
+        return
+
+    if not GEMINI_API_KEY:
+        await message.answer("⚠️ Не задан `GEMINI_API_KEY` в настройках сервера.", parse_mode="Markdown")
+        return
+
+    wait_msg = await message.answer("⏳ Подбираю перевод и примеры...")
+    ai_pairs = await generate_vocab_cards_gemini(raw_text)
+
+    if not ai_pairs:
+        await wait_msg.edit_text("❌ Не удалось сгенерировать карточки. Попробуйте ещё раз или укажите перевод вручную: `слово | перевод`.")
+        return
+
+    await add_cards_bulk(active_deck[0], ai_pairs)
+    preview = "\n".join(f"• **{f}**" for f, _ in ai_pairs[:10])
+    extra = f"\n...и ещё {len(ai_pairs) - 10}" if len(ai_pairs) > 10 else ""
+    await wait_msg.edit_text(
+        f"✅ В раздел **«{active_deck[1]}»** добавлено карточек: **{len(ai_pairs)}**\n\n{preview}{extra}",
         parse_mode="Markdown"
     )
+
