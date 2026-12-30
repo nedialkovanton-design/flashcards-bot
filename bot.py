@@ -278,15 +278,6 @@ async def handle_text_words(message: types.Message):
             parse_mode="Markdown"
         )
 
-
-    await add_cards_bulk(active_deck[0], ai_pairs)
-    preview = "\n".join(f"• **{f}**" for f, _ in ai_pairs[:10])
-    extra = f"\n...и ещё {len(ai_pairs) - 10}" if len(ai_pairs) > 10 else ""
-    await wait_msg.edit_text(
-        f"✅ В раздел **«{active_deck[1]}»** добавлено карточек: **{len(ai_pairs)}**\n\n{preview}{extra}",
-        parse_mode="Markdown"
-    )
-
 @dp.callback_query(F.data.startswith(("dup_upd:", "dup_new:")))
 async def handle_duplicate_choice(callback: types.CallbackQuery):
     action, key = callback.data.split(":", 1)
