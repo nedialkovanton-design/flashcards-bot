@@ -1,4 +1,5 @@
 import os
+import asyncio
 import re
 import json
 import httpx
@@ -160,26 +161,37 @@ async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, st
         }
     }
 
-    try:
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            resp = await client.post(url, headers=headers, json=payload)
-            if resp.status_code != 200:
-                return [], f"HTTP {resp.status_code}: {resp.text[:180]}"
-            data = resp.json()
-            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
-            items = json.loads(text)
-            pairs = [
-                (
-                    re.sub(r"<br\s*/?>", "\n", item["front"], flags=re.IGNORECASE).strip(),
-                    re.sub(r"<br\s*/?>", "\n", item["back"], flags=re.IGNORECASE).strip()
-                )
-                for item in items if item.get("front") and item.get("back")
-            ]
+    last_err = ""
+    async with httpx.AsyncClient(timeout=30.0) as client:
+        for attempt in range(3):
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    last_err = f"HTTP {resp.status_code}"
+                    await asyncio.sleep(1.5)
+                    continue
+                if resp.status_code != 200:
+                    return [], f"HTTP {resp.status_code}: {resp.text[:180]}"
 
-            return pairs, ""
-    except Exception as e:
-        return [], str(e)
+                data = resp.json()
+                text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
+                items = json.loads(text)
+                pairs = [
+                    (
+                        re.sub(r"<br\s*/?>", "\n", item["front"], flags=re.IGNORECASE).strip(),
+                        re.sub(r"<br\s*/?>", "\n", item["back"], flags=re.IGNORECASE).strip()
+                    )
+                    for item in items if item.get("front") and item.get("back")
+                ]
+                return pairs, ""
+            except Exception as e:
+                last_err = str(e)
+                if attempt < 2:
+                    await asyncio.sleep(1.5)
+                    continue
+
+    return [], last_err
 
 PENDING_DUPLICATES = {}
 
