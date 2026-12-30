@@ -8,7 +8,7 @@ from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
 from dotenv import load_dotenv
 from database import (
     register_user, is_user_allowed, create_invite, use_invite,
-    get_active_deck, add_card, add_cards_bulk, add_note
+    get_active_deck, add_card, add_cards_bulk, add_note, find_duplicate_card, update_card_bot
 )
 
 load_dotenv()
@@ -128,20 +128,24 @@ async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, st
     prompt = (
         "Ты помогаешь учить иностранные языки. Пользователь прислал слово, фразу или список слов.\n"
         "Для КАЖДОГО слова или фразы составь учебную флешкарту и верни СТРОГО JSON-массив объектов вида:\n"
-        '[{"front": "слово [транскрипция]", "back": "**перевод на русский**\\n\\n• *Пример 1 на языке оригинала* — перевод примера\\n• *Пример 2 на языке оригинала* — перевод примера"}]\n'
-        "Правила:\n"
-        "1. Определи язык автоматически (английский, немецкий, французский, испанский и т.д.).\n"
-        "2. В поле front укажи исходное слово/фразу (с транскрипцией в квадратных скобках, если уместно, или с артиклем для существительных немецкого/французского).\n"
-        "3. В поле back укажи 2-3 основных перевода жирным шрифтом, затем 2 естественных примера употребления курсивом с переводом на русский.\n"
-        "4. Верни ТОЛЬКО валидный JSON без markdown-обёрток и без лишнего текста.\n\n"
+        '[{"front": "...", "back": "..."}]\n\n'
+        "Правила оформления:\n"
+        "1. Определи язык автоматически.\n"
+        "2. Поле front: исходное слово/фразу с транскрипцией в квадратных скобках (или с артиклем для существительных).\n"
+        "3. Если слово НЕ глагол (существительное, прилагательное, наречие, фраза):\n"
+        "   - В поле back укажи 2-3 основных перевода жирным шрифтом (**перевод**), затем ровно 3 естественных примера употребления курсивом с переводом на русский (• *Пример* — перевод).\n"
+        "4. Если слово — НЕПРАВИЛЬНЫЙ ГЛАГОЛ (например, go, take, write, sehen, gehen и т.д.):\n"
+        "   - В поле front укажи инфинитив + 3 формы и транскрипцию (например: `go — went — gone [ɡəʊ]`).\n"
+        "   - В поле back укажи **перевод**, затем примеры употребления этих форм в разных временах (Present, Past Simple, Present Perfect / Future) с переводом на русский (минимум 3-4 примера).\n"
+        "5. Если слово — ПРАВИЛЬНЫЙ ГЛАГОЛ:\n"
+        "   - В поле back укажи **перевод**, затем примеры употребления этого глагола во всех основных временах (Present Simple, Present Continuous, Past Simple, Present Perfect, Future Simple) с переводом на русский.\n"
+        "6. Верни ТОЛЬКО валидный JSON без markdown-обёрток и без лишнего текста.\n\n"
         f"Входной текст:\n{raw_text}"
     )
 
     sub = "generativelanguage"
     host = f"{sub}.googleapis.com"
-
     path = "/v1beta/models/gemini-3.5-flash-lite:generateContent"
-
     url = f"https://{host}{path}"
 
     headers = {
@@ -157,7 +161,7 @@ async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, st
     }
 
     try:
-        async with httpx.AsyncClient(timeout=25.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
                 return [], f"HTTP {resp.status_code}: {resp.text[:180]}"
@@ -173,6 +177,7 @@ async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, st
     except Exception as e:
         return [], str(e)
 
+PENDING_DUPLICATES = {}
 
 @dp.message(F.text & ~F.text.startswith("/start") & ~F.text.startswith("/invite"))
 async def handle_text_words(message: types.Message):
@@ -240,6 +245,40 @@ async def handle_text_words(message: types.Message):
         await wait_msg.edit_text(f"❌ Не удалось сгенерировать карточки ({err_msg}).")
         return
 
+    added_count = 0
+    dups = []
+    for front, back in ai_pairs:
+        base_word = front.split("[")[0].split("—")[0].strip()
+        existing = await find_duplicate_card(active_deck[0], base_word)
+        if existing:
+            dups.append((existing, front, back))
+        else:
+            await add_card(active_deck[0], front, back)
+            added_count += 1
+
+    if added_count > 0:
+        await wait_msg.edit_text(
+            f"✅ В раздел **«{active_deck[1]}»** добавлено новых карточек: **{added_count}**",
+            parse_mode="Markdown"
+        )
+    else:
+        await wait_msg.delete()
+
+    for idx, (existing, front, back) in enumerate(dups):
+        key = f"{message.from_user.id}_{message.message_id}_{idx}"
+        PENDING_DUPLICATES[key] = (active_deck[0], existing, front, back)
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🔄 Обновить старую", callback_data=f"dup_upd:{key}"),
+            InlineKeyboardButton(text="➕ Добавить новой", callback_data=f"dup_new:{key}")
+        ]])
+        await message.answer(
+            f"⚠️ Слово **{front}** уже есть в разделе «{active_deck[1]}».\n\n"
+            f"**Текущий перевод:**\n{existing['back_text'][:200]}...\n\nЧто сделать?",
+            reply_markup=kb,
+            parse_mode="Markdown"
+        )
+
+
     await add_cards_bulk(active_deck[0], ai_pairs)
     preview = "\n".join(f"• **{f}**" for f, _ in ai_pairs[:10])
     extra = f"\n...и ещё {len(ai_pairs) - 10}" if len(ai_pairs) > 10 else ""
@@ -248,3 +287,20 @@ async def handle_text_words(message: types.Message):
         parse_mode="Markdown"
     )
 
+@dp.callback_query(F.data.startswith(("dup_upd:", "dup_new:")))
+async def handle_duplicate_choice(callback: types.CallbackQuery):
+    action, key = callback.data.split(":", 1)
+    item = PENDING_DUPLICATES.pop(key, None)
+    if not item:
+        await callback.answer("Запрос устарел", show_alert=True)
+        return
+
+    deck_id, existing, new_front, new_back = item
+    if action == "dup_upd":
+        merged_back = f"{existing['back_text']}\n\n---\n{new_back}"
+        await update_card_bot(existing["id"], new_front, merged_back)
+        await callback.message.edit_text(f"🔄 Карточка **{new_front}** обновлена и дополнена!", parse_mode="Markdown")
+    else:
+        await add_card(deck_id, new_front, new_back)
+        await callback.message.edit_text(f"➕ Карточка **{new_front}** добавлена отдельно!", parse_mode="Markdown")
+    await callback.answer()

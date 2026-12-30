@@ -445,6 +445,24 @@ async def get_active_deck(user_id: int):
     """, user_id)
     return (row["id"], row["title"]) if row else None
 
+async def find_duplicate_card(deck_id: int, front_clean: str):
+    p = await get_pool()
+    row = await p.fetchrow("""
+        SELECT id, front_text, back_text FROM cards
+        WHERE deck_id = $1
+          AND LOWER(TRIM(SPLIT_PART(front_text, '[', 1))) = LOWER($2)
+        LIMIT 1
+    """, deck_id, front_clean.strip())
+    return dict(row) if row else None
+
+async def update_card_bot(card_id: int, front: str, back: str):
+    p = await get_pool()
+    await p.execute(
+        "UPDATE cards SET front_text = $1, back_text = $2 WHERE id = $3",
+        front, back, card_id
+    )
+
+
 # --- Тесты (Quizzes) ---
 async def get_deck_quizzes(deck_id: int):
     p = await get_pool()
