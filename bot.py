@@ -121,9 +121,9 @@ async def handle_md_document(message: types.Message):
 
 import re
 
-async def generate_vocab_cards_gemini(raw_text: str) -> list[tuple[str, str]]:
+async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, str]], str]:
     if not GEMINI_API_KEY:
-        return []
+        return [], "Не задан GEMINI_API_KEY"
 
     prompt = (
         "Ты помогаешь учить иностранные языки. Пользователь прислал слово, фразу или список слов.\n"
@@ -137,10 +137,13 @@ async def generate_vocab_cards_gemini(raw_text: str) -> list[tuple[str, str]]:
         f"Входной текст:\n{raw_text}"
     )
 
-    url = "https://googleapis.com"
+    host = "googleapis.com"
+    path = "/v1beta/models/gemini-2.5-flash:generateContent"
+    url = f"https://{host}{path}"
+
     headers = {
         "Content-Type": "application/json",
-        "x-goog-api-key": GEMINI_API_KEY
+        "x-goog-api-key": GEMINI_API_KEY.strip()
     }
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
@@ -154,17 +157,19 @@ async def generate_vocab_cards_gemini(raw_text: str) -> list[tuple[str, str]]:
         async with httpx.AsyncClient(timeout=25.0) as client:
             resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
-                return []
+                return [], f"HTTP {resp.status_code}: {resp.text[:180]}"
             data = resp.json()
             text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
             text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
             items = json.loads(text)
-            return [
+            pairs = [
                 (item["front"].strip(), item["back"].strip())
                 for item in items if item.get("front") and item.get("back")
             ]
-    except Exception:
-        return []
+            return pairs, ""
+    except Exception as e:
+        return [], str(e)
+
 
 @dp.message(F.text & ~F.text.startswith("/start") & ~F.text.startswith("/invite"))
 async def handle_text_words(message: types.Message):
@@ -226,10 +231,10 @@ async def handle_text_words(message: types.Message):
         return
 
     wait_msg = await message.answer("⏳ Подбираю перевод и примеры...")
-    ai_pairs = await generate_vocab_cards_gemini(raw_text)
+    ai_pairs, err_msg = await generate_vocab_cards_gemini(raw_text)
 
     if not ai_pairs:
-        await wait_msg.edit_text("❌ Не удалось сгенерировать карточки. Попробуйте ещё раз или укажите перевод вручную: `слово | перевод`.")
+        await wait_msg.edit_text(f"❌ Не удалось сгенерировать карточки ({err_msg}).")
         return
 
     await add_cards_bulk(active_deck[0], ai_pairs)
