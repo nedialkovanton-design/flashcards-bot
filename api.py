@@ -16,7 +16,7 @@ from database import (
     get_deck_quizzes, add_quiz, add_quizzes_bulk, delete_quiz,
     get_deck_notes, get_note_detail, add_note, delete_note,
     save_quiz_answer, get_deck_stats, reset_deck_progress,
-    get_sphere_mix_cards
+    get_sphere_mix_cards, get_sphere_mix_quizzes
 )
 
 load_dotenv()
@@ -252,6 +252,11 @@ async def api_study(deck_id: int, x_tg_data: str = Header(None)):
 async def api_study_sphere_mix(sphere_id: int, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
     return await get_sphere_mix_cards(uid, sphere_id)
+
+@app.get("/api/quizzes/sphere/{sphere_id}")
+async def api_quizzes_sphere_mix(sphere_id: int, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    return await get_sphere_mix_quizzes(uid, sphere_id)
 
 
 @app.post("/api/review")

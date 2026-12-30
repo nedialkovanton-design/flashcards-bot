@@ -215,7 +215,8 @@ async def get_decks(user_id: int, sphere_id: int):
     if sphere_id == 0:
         query = """
             SELECT d.*, 0 as is_owner,
-            (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) as total_cards
+            (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) as total_cards,
+            (SELECT COUNT(*) FROM quizzes q WHERE q.deck_id = d.id) as total_quizzes
             FROM decks d
             JOIN shared_access sa ON sa.target_id = d.id AND sa.target_type = 'deck'
             WHERE sa.user_id = $1
@@ -225,12 +226,14 @@ async def get_decks(user_id: int, sphere_id: int):
     else:
         query = """
             SELECT d.*, CASE WHEN d.owner_id = $1 THEN 1 ELSE 0 END as is_owner,
-            (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) as total_cards
+            (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) as total_cards,
+            (SELECT COUNT(*) FROM quizzes q WHERE q.deck_id = d.id) as total_quizzes
             FROM decks d WHERE d.sphere_id = $2
             ORDER BY d.id DESC
         """
         rows = await p.fetch(query, user_id, sphere_id)
     return [dict(r) for r in rows]
+
 
 async def create_deck(user_id: int, sphere_id: int, title: str):
     share_code = "DCK-" + secrets.token_hex(3).upper()
@@ -447,6 +450,62 @@ async def get_deck_quizzes(deck_id: int):
     p = await get_pool()
     rows = await p.fetch("SELECT * FROM quizzes WHERE deck_id = $1 ORDER BY id ASC", deck_id)
     return [dict(r) for r in rows]
+
+async def get_sphere_mix_quizzes(user_id: int, sphere_id: int, limit: int = 20):
+    p = await get_pool()
+    if sphere_id == 0:
+        decks = await p.fetch("""
+            SELECT d.id, (SELECT COUNT(*) FROM quizzes q WHERE q.deck_id = d.id) AS total
+            FROM decks d
+            JOIN shared_access sa ON sa.target_id = d.id AND sa.target_type = 'deck'
+            WHERE sa.user_id = $1
+        """, user_id)
+    else:
+        decks = await p.fetch("""
+            SELECT d.id, (SELECT COUNT(*) FROM quizzes q WHERE q.deck_id = d.id) AS total
+            FROM decks d
+            WHERE d.sphere_id = $1
+        """, sphere_id)
+
+    non_empty = [d for d in decks if d["total"] > 0]
+    if not non_empty:
+        return []
+
+    total_in_sphere = sum(d["total"] for d in non_empty)
+    target_total = min(limit, total_in_sphere)
+
+    quotas = {}
+    for d in non_empty:
+        quotas[d["id"]] = max(1, round((d["total"] / total_in_sphere) * target_total))
+
+    while sum(quotas.values()) > target_total:
+        biggest_id = max(quotas, key=lambda k: quotas[k])
+        if quotas[biggest_id] > 1:
+            quotas[biggest_id] -= 1
+        else:
+            break
+
+    mix = []
+    async with p.acquire() as conn:
+        for deck_id, q_limit in quotas.items():
+            rows = await conn.fetch("""
+                SELECT q.*, d.title AS deck_title
+                FROM quizzes q
+                JOIN decks d ON d.id = q.deck_id
+                LEFT JOIN quiz_progress qp ON qp.quiz_id = q.id AND qp.user_id = $1
+                WHERE q.deck_id = $2
+                ORDER BY
+                    CASE WHEN (qp.is_correct IS NULL OR qp.is_correct = 0) THEN 0 ELSE 1 END,
+                    RANDOM()
+                LIMIT $3
+            """, user_id, deck_id, q_limit)
+            mix.extend(dict(r) for r in rows)
+
+    import random
+    random.shuffle(mix)
+    return mix
+
+
 
 async def add_quiz(deck_id: int, question: str, options_json: str, correct_indices: str, explanation: str = ""):
     p = await get_pool()

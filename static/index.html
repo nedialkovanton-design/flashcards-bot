@@ -545,8 +545,11 @@
             </div>
         </div>
         <h2 id="current-sphere-title"></h2>
-        <button id="btn-sphere-mix" class="btn hidden" style="margin-bottom:12px;" onclick="openSphereMix()">🔀 Пройти
-            микс из всех разделов</button>
+        <button id="btn-sphere-mix" class="btn hidden" style="margin-bottom:12px;" onclick="openSphereMix()">🔀 Микс
+            флешкарт из всех разделов</button>
+        <button id="btn-sphere-quiz-mix" class="btn btn-sec hidden" style="margin-bottom:12px; margin-top:0;"
+            onclick="openSphereQuizMix()">📝 Микс тестов из всех разделов</button>
+
         <div id="decks-list"></div>
 
         <div id="owner-deck-controls">
@@ -698,6 +701,10 @@
             </div>
 
             <div id="quiz-run-box" class="hidden">
+                <div id="mix-quiz-badge" class="hidden" style="text-align:center; margin-bottom:8px;">
+                    <span class="badge"></span>
+                </div>
+
                 <div
                     style="display:flex; justify-content:space-between; font-size:13px; color:var(--hint); margin-bottom:8px;">
                     <span id="quiz-progress">Вопрос 1 из 5</span>
@@ -716,7 +723,8 @@
             <div id="quiz-result-box" class="hidden" style="text-align:center; padding:24px 0;">
                 <h2 id="quiz-score-title"></h2>
                 <p id="quiz-score-sub" style="color:var(--hint);"></p>
-                <button class="btn" onclick="startQuizSession()">Пройти заново</button>
+                <button class="btn" onclick="restartCurrentQuiz()">Пройти заново</button>
+
             </div>
 
             <div id="add-quiz-section"
@@ -994,6 +1002,11 @@
             const mixBtn = document.getElementById("btn-sphere-mix");
             mixBtn.classList.toggle("hidden", totalSphereCards === 0);
             mixBtn.innerText = `🔀 Пройти микс из всех разделов (${totalSphereCards} карт.)`;
+            const totalSphereQuizzes = decks.reduce((sum, d) => sum + (d.total_quizzes || 0), 0);
+            const quizMixBtn = document.getElementById("btn-sphere-quiz-mix");
+            quizMixBtn.classList.toggle("hidden", totalSphereQuizzes === 0);
+            quizMixBtn.innerText = `📝 Микс тестов из всех разделов (${totalSphereQuizzes} вопр.)`;
+
 
             document.getElementById("decks-list").innerHTML = decks.map(d => `
             <div class="card-item" onclick='openStudy(${d.id}, ${JSON.stringify(d.title)}, "${d.share_code}", ${d.is_owner})'>
@@ -1114,6 +1127,30 @@
             studyQueue = mixCards;
             nextCard();
         }
+
+        async function openSphereQuizMix() {
+            const mixQuizzes = await apiRequest(`/api/quizzes/sphere/${curSphere.id}`);
+            if (!mixQuizzes || mixQuizzes.length === 0) {
+                tg.showAlert("В разделах этой сферы пока нет тестовых вопросов.");
+                return;
+            }
+            curDeck = { id: null, title: `📝 Микс тестов: ${curSphere.rawTitle}`, code: "", isOwner: false, isMix: true, isQuizMix: true };
+            allDeckQuizzes = mixQuizzes;
+
+            document.getElementById("view-decks").classList.add("hidden");
+            document.getElementById("view-study").classList.remove("hidden");
+            document.getElementById("current-deck-title").innerText = curDeck.title;
+
+            document.getElementById("deck-share-badge").classList.add("hidden");
+            document.getElementById("btn-edit-deck").classList.add("hidden");
+            document.getElementById("btn-del-deck").classList.add("hidden");
+            document.getElementById("deck-tabs-bar").classList.add("hidden");
+            document.getElementById("add-quiz-section").classList.add("hidden");
+
+            switchDeckTab("quiz");
+            startQuizSession();
+        }
+
 
 
         let isPracticeAllMode = false;
@@ -1357,6 +1394,15 @@
             document.getElementById("quiz-empty-msg").classList.toggle("hidden", allDeckQuizzes.length > 0);
         }
 
+        function restartCurrentQuiz() {
+            if (curDeck.isQuizMix) {
+                openSphereQuizMix();
+            } else {
+                startQuizSession();
+            }
+        }
+
+
         function startQuizSession() {
             quizQueue = [...allDeckQuizzes].sort(() => Math.random() - 0.5);
             quizIdx = 0;
@@ -1371,6 +1417,14 @@
             const q = quizQueue[quizIdx];
             const opts = JSON.parse(q.options_json);
             const corr = JSON.parse(q.correct_indices);
+            const mixQuizBadge = document.getElementById("mix-quiz-badge");
+            if (curDeck.isQuizMix && q.deck_title) {
+                mixQuizBadge.querySelector(".badge").innerText = `🗂 ${q.deck_title}`;
+                mixQuizBadge.classList.remove("hidden");
+            } else {
+                mixQuizBadge.classList.add("hidden");
+            }
+
             selectedOpts = new Set();
             quizAnswered = false;
 
@@ -1411,9 +1465,12 @@
             let isAllCorrect = selectedOpts.size === corr.size && [...selectedOpts].every(i => corr.has(i));
             if (isAllCorrect) quizScore++;
             apiRequest("/api/quiz/answer", "POST", { quiz_id: q.id, is_correct: isAllCorrect }).then(async () => {
-                const stats = await apiRequest(`/api/stats/${curDeck.id}`);
-                if (stats) renderDeckStats(stats);
+                if (!curDeck.isMix && curDeck.id) {
+                    const stats = await apiRequest(`/api/stats/${curDeck.id}`);
+                    if (stats) renderDeckStats(stats);
+                }
             });
+
 
 
             const opts = JSON.parse(q.options_json);
