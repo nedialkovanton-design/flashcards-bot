@@ -342,6 +342,64 @@ async def get_due_cards(user_id: int, deck_id: int):
     rows = await p.fetch(query, user_id, deck_id, now)
     return [dict(r) for r in rows]
 
+async def get_sphere_mix_cards(user_id: int, sphere_id: int, limit: int = 25):
+    now = datetime.utcnow()
+    p = await get_pool()
+    if sphere_id == 0:
+        decks = await p.fetch("""
+            SELECT d.id, (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) AS total
+            FROM decks d
+            JOIN shared_access sa ON sa.target_id = d.id AND sa.target_type = 'deck'
+            WHERE sa.user_id = $1
+        """, user_id)
+    else:
+        decks = await p.fetch("""
+            SELECT d.id, (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) AS total
+            FROM decks d
+            WHERE d.sphere_id = $1
+        """, sphere_id)
+
+    non_empty = [d for d in decks if d["total"] > 0]
+    if not non_empty:
+        return []
+
+    total_in_sphere = sum(d["total"] for d in non_empty)
+    target_total = min(limit, total_in_sphere)
+
+    # Распределяем квоту пропорционально размеру каждого раздела (минимум 1 карточка на раздел)
+    quotas = {}
+    for d in non_empty:
+        quotas[d["id"]] = max(1, round((d["total"] / total_in_sphere) * target_total))
+
+    # Корректируем сумму, если из-за округления она вышла больше target_total
+    while sum(quotas.values()) > target_total:
+        biggest_id = max(quotas, key=lambda k: quotas[k])
+        if quotas[biggest_id] > 1:
+            quotas[biggest_id] -= 1
+        else:
+            break
+
+    mix = []
+    async with p.acquire() as conn:
+        for deck_id, q_limit in quotas.items():
+            rows = await conn.fetch("""
+                SELECT c.*, d.title AS deck_title
+                FROM cards c
+                JOIN decks d ON d.id = c.deck_id
+                LEFT JOIN user_progress up ON up.card_id = c.id AND up.user_id = $1
+                WHERE c.deck_id = $2
+                ORDER BY
+                    CASE WHEN (up.next_review IS NULL OR up.next_review <= $3 OR COALESCE(up.repetitions, 0) = 0) THEN 0 ELSE 1 END,
+                    RANDOM()
+                LIMIT $4
+            """, user_id, deck_id, now, q_limit)
+            mix.extend(dict(r) for r in rows)
+
+    import random
+    random.shuffle(mix)
+    return mix
+
+
 async def review_card(user_id: int, card_id: int, quality: int):
     p = await get_pool()
     row = await p.fetchrow(
