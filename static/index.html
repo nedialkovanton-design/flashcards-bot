@@ -521,20 +521,10 @@
 
             </select>
             <input id="sphere-title" placeholder="Название сферы (напр. Акушерство)">
-            <select id="sphere-mode" onchange="toggleLangSelect('sphere-mode', 'sphere-lang-box')">
-                <option value="general">🩺 Общая / Медицина (без озвучки)</option>
-                <option value="language">🗣️ Иностранный язык (озвучка + реверс)</option>
+            <select id="sphere-mode">
+                <option value="general">🩺 Общая / Медицина</option>
+                <option value="language">🗣️ Иностранный язык</option>
             </select>
-            <div id="sphere-lang-box" class="hidden">
-                <select id="sphere-lang">
-                    <option value="en-US">🇬🇧 Английский (English)</option>
-                    <option value="de-DE">🇩🇪 Немецкий (Deutsch)</option>
-                    <option value="fr-FR">🇫🇷 Французский (Français)</option>
-                    <option value="es-ES">🇪🇸 Испанский (Español)</option>
-                    <option value="it-IT">🇮🇹 Итальянский (Italiano)</option>
-                </select>
-            </div>
-
             <button id="btn-create-sphere" class="btn" onclick="createSphere()">Создать</button>
         </div>
 
@@ -631,13 +621,11 @@
             </div>
 
             <div id="study-area">
-                <div id="lang-controls" class="hidden" style="display:flex; gap:8px; margin-bottom:8px;">
-                    <button type="button" class="icon-btn" style="flex:1; padding:10px; font-weight:600;"
-                        onclick="speakCurrentCard()">🔊 Озвучить</button>
-                    <button type="button" id="btn-reverse-cards" class="icon-btn"
-                        style="flex:1; padding:10px; font-weight:600;" onclick="toggleReverseCards()">⇄ Слово →
-                        Перевод</button>
+                <div id="lang-controls" class="hidden" style="margin-bottom:8px;">
+                    <button type="button" id="btn-reverse-cards" class="btn btn-sec" style="margin-top:0;"
+                        onclick="toggleReverseCards()">⇄ Слово → Перевод</button>
                 </div>
+
 
                 <div class="flashcard" onclick="revealCard()">
                     <img id="card-img" class="hidden" src="">
@@ -811,20 +799,10 @@
             </div>
 
             <input id="edit-sphere-title" placeholder="Название сферы">
-            <select id="edit-sphere-mode" onchange="toggleLangSelect('edit-sphere-mode', 'edit-sphere-lang-box')">
-                <option value="general">🩺 Общая / Медицина (без озвучки)</option>
-                <option value="language">🗣️ Иностранный язык (озвучка + реверс)</option>
+            <select id="edit-sphere-mode">
+                <option value="general">🩺 Общая / Медицина</option>
+                <option value="language">🗣️ Иностранный язык</option>
             </select>
-            <div id="edit-sphere-lang-box" class="hidden">
-                <select id="edit-sphere-lang">
-                    <option value="en-US">🇬🇧 Английский (English)</option>
-                    <option value="de-DE">🇩🇪 Немецкий (Deutsch)</option>
-                    <option value="fr-FR">🇫🇷 Французский (Français)</option>
-                    <option value="es-ES">🇪🇸 Испанский (Español)</option>
-                    <option value="it-IT">🇮🇹 Итальянский (Italiano)</option>
-                </select>
-            </div>
-
             <button class="btn" onclick="saveSphereEdit()">Сохранить</button>
             <button class="btn btn-sec" onclick="closeModal('modal-sphere')">Отмена</button>
         </div>
@@ -876,17 +854,7 @@
         let curSphere = { id: null, rawTitle: "", icon: "", code: "", isOwner: true, mode: "general" };
         let isReversedCards = false;
 
-        function toggleLangSelect(modeSelectId, boxId) {
-            const isLang = document.getElementById(modeSelectId).value === "language";
-            document.getElementById(boxId).classList.toggle("hidden", !isLang);
-        }
 
-        function getSphereModeValue(modeSelectId, langSelectId) {
-            const base = document.getElementById(modeSelectId).value;
-            if (base !== "language") return "general";
-            const lang = document.getElementById(langSelectId).value || "en-US";
-            return `language:${lang}`;
-        }
         function toggleBox(id) { document.getElementById(id).classList.toggle("hidden"); }
         function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
         function pickEmoji(inputId, el) {
@@ -913,7 +881,7 @@
             const titleInput = document.getElementById("sphere-title");
             const title = titleInput.value.trim();
             const icon = document.getElementById("sphere-icon").value.trim() || "📁";
-            const mode = getSphereModeValue("sphere-mode", "sphere-lang");
+            const mode = document.getElementById("sphere-mode").value;
             if (!title) return;
             const btn = document.getElementById("btn-create-sphere");
             btn.disabled = true;
@@ -931,13 +899,9 @@
             document.getElementById("edit-sphere-icon").value = curSphere.icon;
             const isLang = (curSphere.mode || "").startsWith("language");
             document.getElementById("edit-sphere-mode").value = isLang ? "language" : "general";
-            document.getElementById("edit-sphere-lang-box").classList.toggle("hidden", !isLang);
-            if (isLang) {
-                const langCode = curSphere.mode.split(":")[1] || "en-US";
-                document.getElementById("edit-sphere-lang").value = langCode;
-            }
             document.getElementById("modal-sphere").classList.remove("hidden");
         }
+
 
         async function saveSphereEdit() {
             const title = document.getElementById("edit-sphere-title").value.trim();
@@ -1272,22 +1236,6 @@
             }
         }
 
-        function speakCurrentCard() {
-            if (!currentCard || !("speechSynthesis" in window)) {
-                tg.showAlert("Озвучка не поддерживается на этом устройстве.");
-                return;
-            }
-            window.speechSynthesis.cancel();
-            // Озвучиваем иностранное слово (всегда front_text, даже если включен реверс)
-            const cleanText = currentCard.front_text
-                .replace(/[*_`#>|\[\]]/g, " ")
-                .replace(/\s+/g, " ")
-                .trim();
-            const utterance = new SpeechSynthesisUtterance(cleanText);
-            utterance.lang = (curSphere.mode || "").split(":")[1] || "en-US";
-            utterance.rate = 0.95;
-            window.speechSynthesis.speak(utterance);
-        }
 
 
         async function sendReview(quality) {
