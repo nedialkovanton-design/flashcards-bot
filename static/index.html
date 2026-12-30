@@ -1802,6 +1802,7 @@
 
         function parseMarkdown(text) {
             if (!text) return "";
+            text = text.replace(/<br\s*\/?>/gi, "\n");
             let html = escapeHtml(text);
 
             // Таблицы Markdown (| Колонка 1 | Колонка 2 |)

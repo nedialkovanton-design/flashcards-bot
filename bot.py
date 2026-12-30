@@ -170,9 +170,13 @@ async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, st
             text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
             items = json.loads(text)
             pairs = [
-                (item["front"].strip(), item["back"].strip())
+                (
+                    re.sub(r"<br\s*/?>", "\n", item["front"], flags=re.IGNORECASE).strip(),
+                    re.sub(r"<br\s*/?>", "\n", item["back"], flags=re.IGNORECASE).strip()
+                )
                 for item in items if item.get("front") and item.get("back")
             ]
+
             return pairs, ""
     except Exception as e:
         return [], str(e)
