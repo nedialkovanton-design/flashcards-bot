@@ -5,7 +5,7 @@ import json
 import httpx
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart, CommandObject, Command
-from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, MenuButtonWebApp
+from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, MenuButtonWebApp, BotCommand
 from dotenv import load_dotenv
 from database import (
     register_user, is_user_allowed, create_invite, use_invite,
@@ -33,26 +33,23 @@ def get_main_keyboard():
 
 @dp.startup()
 async def on_bot_startup():
-    if WEBAPP_URL:
-        await bot.set_chat_menu_button(
-            menu_button=MenuButtonWebApp(text="Открыть приложение", web_app=WebAppInfo(url=WEBAPP_URL))
-        )
-
+    await bot.set_my_commands([
+        BotCommand(command="start", description="🚀 Запустить бота и открыть меню")
+    ])
+    await bot.set_chat_menu_button(menu_button=MenuButtonCommands())
 
 def get_bottom_menu(is_admin: bool = False) -> ReplyKeyboardMarkup:
-    rows = [
-        [KeyboardButton(text="📂 Выбрать раздел"), KeyboardButton(text="🎲 Быстрая карточка")]
-    ]
+    rows = []
+    if WEBAPP_URL:
+        rows.append([KeyboardButton(text="🗂 Приложение", web_app=WebAppInfo(url=WEBAPP_URL))])
+    rows.append([KeyboardButton(text="📂 Выбрать раздел"), KeyboardButton(text="🎲 Быстрая карточка")])
     if is_admin:
-        rows.append([KeyboardButton(text="🎟 Пригласить"), KeyboardButton(text="🚀 Старт")])
-    else:
-        rows.append([KeyboardButton(text="🚀 Старт")])
+        rows.append([KeyboardButton(text="🎟 Пригласить")])
     return ReplyKeyboardMarkup(
         keyboard=rows,
         resize_keyboard=True,
         is_persistent=True
     )
-
 
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message, command: CommandObject):
@@ -63,21 +60,19 @@ async def cmd_start(message: types.Message, command: CommandObject):
         await register_user(user.id, user.username, user.full_name, is_admin=True)
         await message.answer(
             f"Добро пожаловать, {user.first_name}!\n\n"
-            "• Открыть карточки: кнопка ниже\n"
-            "• Пригласить жену или коллегу: кнопка «🎟 Пригласить» внизу или /invite\n"
+            "• Открыть приложение: кнопка **«🗂 Приложение»** внизу\n"
+            "• Пригласить жену или коллегу: кнопка **«🎟 Пригласить»** или /invite\n"
             "• Добавить карточку с картинкой: отправьте фото с подписью `Вопрос | Ответ`",
-            reply_markup=get_main_keyboard(),
+            reply_markup=get_bottom_menu(is_admin=True),
             parse_mode="Markdown"
         )
-        await message.answer("Быстрое меню навигации подключено 👇", reply_markup=get_bottom_menu(is_admin=True))
         return
 
     if await is_user_allowed(user.id):
         await message.answer(
             f"С возвращением, {user.first_name}!",
-            reply_markup=get_main_keyboard()
+            reply_markup=get_bottom_menu(is_admin=False)
         )
-        await message.answer("Быстрое меню навигации подключено 👇", reply_markup=get_bottom_menu(is_admin=False))
         return
 
     if args and args.startswith("inv_"):
@@ -85,13 +80,14 @@ async def cmd_start(message: types.Message, command: CommandObject):
         success = await use_invite(invite_code, user.id, user.username, user.full_name)
         if success:
             await message.answer(
-                f"Доступ открыт, {user.first_name}! Нажмите кнопку ниже, чтобы создать свои сферы и карточки.",
-                reply_markup=get_main_keyboard()
+                f"Доступ открыт, {user.first_name}! Нажмите **«🗂 Приложение»** внизу, чтобы создать свои сферы и карточки.",
+                reply_markup=get_bottom_menu(is_admin=False),
+                parse_mode="Markdown"
             )
-            await message.answer("Быстрое меню навигации подключено 👇", reply_markup=get_bottom_menu(is_admin=False))
             return
 
     await message.answer("⛔ Это приватный бот. Для доступа нужна персональная ссылка-приглашение.")
+
 
 
 @dp.message(Command("invite"))
@@ -282,9 +278,6 @@ async def merge_doctor_comment_gemini(front: str, old_back: str, doctor_comment:
 async def btn_invite(message: types.Message):
     await cmd_invite(message)
 
-@dp.message(F.text == "🚀 Старт")
-async def btn_start(message: types.Message):
-    await cmd_start(message, CommandObject(command="start"))
 
 
 @dp.message(F.text == "📂 Выбрать раздел")
