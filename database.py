@@ -645,3 +645,68 @@ async def reset_deck_progress(user_id: int, deck_id: int):
             DELETE FROM quiz_progress
             WHERE user_id = $1 AND quiz_id IN (SELECT id FROM quizzes WHERE deck_id = $2)
         """, user_id, deck_id)
+
+
+# --- Функции для навигации и тренажёра в чате бота ---
+async def set_active_deck(user_id: int, deck_id: int) -> str | None:
+    p = await get_pool()
+    row = await p.fetchrow("""
+        SELECT d.title FROM decks d
+        WHERE d.id = $1 AND d.owner_id = $2
+    """, deck_id, user_id)
+    if not row:
+        return None
+    await p.execute("UPDATE users SET active_deck_id = $1 WHERE user_id = $2", deck_id, user_id)
+    return row["title"]
+
+async def get_owned_spheres_and_decks(user_id: int):
+    p = await get_pool()
+    spheres = await p.fetch("SELECT id, title, icon, mode FROM spheres WHERE owner_id = $1 ORDER BY id DESC", user_id)
+    decks = await p.fetch("""
+        SELECT d.id, d.sphere_id, d.title,
+               (SELECT COUNT(*) FROM cards c WHERE c.deck_id = d.id) AS total_cards
+        FROM decks d
+        WHERE d.owner_id = $1
+        ORDER BY d.id DESC
+    """, user_id)
+    return [dict(s) for s in spheres], [dict(d) for d in decks]
+
+async def get_user_due_summary(user_id: int):
+    now = datetime.utcnow()
+    p = await get_pool()
+    rows = await p.fetch("""
+        SELECT s.icon, s.title AS sphere_title, d.id AS deck_id, d.title AS deck_title,
+               COUNT(c.id) AS due_count
+        FROM cards c
+        JOIN decks d ON c.deck_id = d.id
+        JOIN spheres s ON d.sphere_id = s.id
+        LEFT JOIN user_progress up ON up.card_id = c.id AND up.user_id = $1
+        WHERE (d.owner_id = $1 OR EXISTS (
+            SELECT 1 FROM shared_access sa
+            WHERE sa.user_id = $1 AND ((sa.target_type = 'deck' AND sa.target_id = d.id) OR (sa.target_type = 'sphere' AND sa.target_id = s.id))
+        ))
+        AND (up.next_review IS NULL OR up.next_review <= $2 OR COALESCE(up.repetitions, 0) = 0)
+        GROUP BY s.id, s.icon, s.title, d.id, d.title
+        HAVING COUNT(c.id) > 0
+        ORDER BY due_count DESC
+    """, user_id, now)
+    return [dict(r) for r in rows]
+
+async def get_random_due_card(user_id: int):
+    now = datetime.utcnow()
+    p = await get_pool()
+    row = await p.fetchrow("""
+        SELECT c.*, d.title AS deck_title, s.icon AS sphere_icon
+        FROM cards c
+        JOIN decks d ON c.deck_id = d.id
+        JOIN spheres s ON d.sphere_id = s.id
+        LEFT JOIN user_progress up ON up.card_id = c.id AND up.user_id = $1
+        WHERE (d.owner_id = $1 OR EXISTS (
+            SELECT 1 FROM shared_access sa
+            WHERE sa.user_id = $1 AND ((sa.target_type = 'deck' AND sa.target_id = d.id) OR (sa.target_type = 'sphere' AND sa.target_id = s.id))
+        ))
+        AND (up.next_review IS NULL OR up.next_review <= $2 OR COALESCE(up.repetitions, 0) = 0)
+        ORDER BY RANDOM()
+        LIMIT 1
+    """, user_id, now)
+    return dict(row) if row else None

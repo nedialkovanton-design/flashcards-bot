@@ -5,11 +5,12 @@ import json
 import httpx
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart, CommandObject, Command
-from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
+from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
 from dotenv import load_dotenv
 from database import (
     register_user, is_user_allowed, create_invite, use_invite,
-    get_active_deck, add_card, add_cards_bulk, add_note, find_duplicate_card, update_card_bot,get_card_by_id
+    get_active_deck, add_card, add_cards_bulk, add_note, find_duplicate_card, update_card_bot,get_card_by_id,
+    get_owned_spheres_and_decks, get_user_due_summary, get_random_due_card, review_card
 )
 
 load_dotenv()
@@ -30,6 +31,15 @@ def get_main_keyboard():
         [InlineKeyboardButton(text="🗂 Открыть карточки", web_app=WebAppInfo(url=WEBAPP_URL))]
     ])
 
+def get_bottom_menu(is_admin: bool = False) -> ReplyKeyboardMarkup:
+    rows = [
+        [KeyboardButton(text="📂 Выбрать раздел"), KeyboardButton(text="📊 На сегодня")],
+        [KeyboardButton(text="🎲 Быстрая карточка")]
+    ]
+    if is_admin:
+        rows[1].append(KeyboardButton(text="🎟 Пригласить"))
+    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message, command: CommandObject):
     user = message.from_user
@@ -40,11 +50,12 @@ async def cmd_start(message: types.Message, command: CommandObject):
         await message.answer(
             f"Добро пожаловать, {user.first_name}!\n\n"
             "• Открыть карточки: кнопка ниже\n"
-            "• Пригласить жену или коллегу: /invite\n"
+            "• Пригласить жену или коллегу: кнопка «🎟 Пригласить» внизу или /invite\n"
             "• Добавить карточку с картинкой: отправьте фото с подписью `Вопрос | Ответ`",
             reply_markup=get_main_keyboard(),
             parse_mode="Markdown"
         )
+        await message.answer("Быстрое меню навигации подключено 👇", reply_markup=get_bottom_menu(is_admin=True))
         return
 
     if await is_user_allowed(user.id):
@@ -52,6 +63,7 @@ async def cmd_start(message: types.Message, command: CommandObject):
             f"С возвращением, {user.first_name}!",
             reply_markup=get_main_keyboard()
         )
+        await message.answer("Быстрое меню навигации подключено 👇", reply_markup=get_bottom_menu(is_admin=False))
         return
 
     if args and args.startswith("inv_"):
@@ -62,9 +74,11 @@ async def cmd_start(message: types.Message, command: CommandObject):
                 f"Доступ открыт, {user.first_name}! Нажмите кнопку ниже, чтобы создать свои сферы и карточки.",
                 reply_markup=get_main_keyboard()
             )
+            await message.answer("Быстрое меню навигации подключено 👇", reply_markup=get_bottom_menu(is_admin=False))
             return
 
     await message.answer("⛔ Это приватный бот. Для доступа нужна персональная ссылка-приглашение.")
+
 
 @dp.message(Command("invite"))
 async def cmd_invite(message: types.Message):
@@ -249,6 +263,224 @@ async def merge_doctor_comment_gemini(front: str, old_back: str, doctor_comment:
     }, ""
 
 
+# --- НИЖНЕЕ МЕНЮ БОТА И БЫСТРАЯ НАВИГАЦИЯ ---
+@dp.message(F.text == "🎟 Пригласить")
+async def btn_invite(message: types.Message):
+    await cmd_invite(message)
+
+@dp.message(F.text == "📂 Выбрать раздел")
+async def btn_choose_deck(message: types.Message):
+    uid = message.from_user.id
+    if not await is_user_allowed(uid):
+        return
+
+    active = await get_active_deck(uid)
+    active_info = f"Текущий активный раздел: **{active[1]}**\n\n" if active else "Активный раздел пока не выбран.\n\n"
+
+    spheres, decks = await get_owned_spheres_and_decks(uid)
+    if not spheres or not decks:
+        await message.answer(
+            f"{active_info}У вас пока нет созданных сфер или разделов. Создайте их в Mini App!",
+            reply_markup=get_main_keyboard(),
+            parse_mode="Markdown"
+        )
+        return
+
+    buttons = []
+    for s in spheres:
+        s_decks = [d for d in decks if d["sphere_id"] == s["id"]]
+        if not s_decks:
+            continue
+        mode_tag = " 🏥" if s.get("mode") == "clinical" else (" 🗣" if s.get("mode") == "language" else "")
+        buttons.append([InlineKeyboardButton(
+            text=f"{s['icon']} {s['title']}{mode_tag} ({len(s_decks)} разд.)",
+            callback_data=f"pick_sph:{s['id']}"
+        )])
+
+    await message.answer(
+        f"{active_info}Выберите сферу, чтобы переключить активный раздел для сохранения заметок, слов и файлов:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode="Markdown"
+    )
+
+@dp.callback_query(F.data.startswith("pick_sph:"))
+async def cb_pick_sphere(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    sphere_id = int(callback.data.split(":", 1)[1])
+    spheres, decks = await get_owned_spheres_and_decks(uid)
+    sphere = next((s for s in spheres if s["id"] == sphere_id), None)
+    s_decks = [d for d in decks if d["sphere_id"] == sphere_id]
+
+    if not sphere or not s_decks:
+        await callback.answer("В этой сфере нет разделов", show_alert=True)
+        return
+
+    active = await get_active_deck(uid)
+    active_id = active[0] if active else None
+
+    buttons = []
+    for d in s_decks:
+        mark = "✅ " if d["id"] == active_id else "🗂 "
+        buttons.append([InlineKeyboardButton(
+            text=f"{mark}{d['title']} ({d['total_cards']} карт.)",
+            callback_data=f"set_dck:{d['id']}"
+        )])
+    buttons.append([InlineKeyboardButton(text="← Назад к сферам", callback_data="back_sph_list")])
+
+    await callback.message.edit_text(
+        f"Сфера **{sphere['icon']} {sphere['title']}**\nВыберите раздел, который станет активным:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons),
+        parse_mode="Markdown"
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data == "back_sph_list")
+async def cb_back_spheres(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    spheres, decks = await get_owned_spheres_and_decks(uid)
+    buttons = []
+    for s in spheres:
+        s_decks = [d for d in decks if d["sphere_id"] == s["id"]]
+        if not s_decks:
+            continue
+        mode_tag = " 🏥" if s.get("mode") == "clinical" else (" 🗣" if s.get("mode") == "language" else "")
+        buttons.append([InlineKeyboardButton(
+            text=f"{s['icon']} {s['title']}{mode_tag} ({len(s_decks)} разд.)",
+            callback_data=f"pick_sph:{s['id']}"
+        )])
+    await callback.message.edit_text(
+        "Выберите сферу, чтобы переключить активный раздел:",
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=buttons)
+    )
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("set_dck:"))
+async def cb_set_deck(callback: types.CallbackQuery):
+    uid = callback.from_user.id
+    deck_id = int(callback.data.split(":", 1)[1])
+    title = await set_active_deck(uid, deck_id)
+    if not title:
+        await callback.answer("Раздел не найден", show_alert=True)
+        return
+
+    active = await get_active_deck(uid)
+    mode = active[2] if active else "general"
+    hint = (
+        "Теперь отправляйте наблюдения с обхода — я буду оформлять их как клинические кейсы."
+        if mode == "clinical" else
+        "Теперь все слова, фото и .md-файлы будут сохраняться в этот раздел."
+    )
+    await callback.message.edit_text(
+        f"✅ Активный раздел переключён на **«{title}»**.\n\n{hint}",
+        parse_mode="Markdown"
+    )
+    await callback.answer("Раздел выбран!")
+
+@dp.message(F.text == "📊 На сегодня")
+async def btn_due_summary(message: types.Message):
+    uid = message.from_user.id
+    if not await is_user_allowed(uid):
+        return
+
+    summary = await get_user_due_summary(uid)
+    if not summary:
+        await message.answer("🎉 На сегодня все карточки во всех сферах повторены!")
+        return
+
+    total_due = sum(item["due_count"] for item in summary)
+    lines = [f"📊 **К повторению на сегодня: {total_due} карт.**\n"]
+    for item in summary[:15]:
+        lines.append(f"• {item['icon']} {item['sphere_title']} → **{item['deck_title']}**: {item['due_count']} шт.")
+
+    await message.answer(
+        "\n".join(lines),
+        reply_markup=get_main_keyboard(),
+        parse_mode="Markdown"
+    )
+
+@dp.message(F.text == "🎲 Быстрая карточка")
+async def btn_quick_card(message: types.Message):
+    uid = message.from_user.id
+    if not await is_user_allowed(uid):
+        return
+
+    card = await get_random_due_card(uid)
+    if not card:
+        await message.answer("🎉 На сегодня карточек к повторению больше нет!")
+        return
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="👁 Показать ответ", callback_data=f"qcard_show:{card['id']}")
+    ]])
+    text = f"🗂 {card['sphere_icon']} {card['deck_title']}\n\n❓ {card['front_text']}"
+    if card.get("image_file_id"):
+        await message.answer_photo(photo=card["image_file_id"], caption=text, reply_markup=kb)
+    else:
+        await message.answer(text, reply_markup=kb)
+
+@dp.callback_query(F.data.startswith("qcard_show:"))
+async def cb_quick_card_show(callback: types.CallbackQuery):
+    card_id = int(callback.data.split(":", 1)[1])
+    card = await get_card_by_id(card_id)
+    if not card:
+        await callback.answer("Карточка не найдена", show_alert=True)
+        return
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="🔴 Забыл", callback_data=f"qcard_rate:{card_id}:1"),
+            InlineKeyboardButton(text="🟡 Сложно", callback_data=f"qcard_rate:{card_id}:3"),
+        ],
+        [
+            InlineKeyboardButton(text="🔵 Хорошо", callback_data=f"qcard_rate:{card_id}:4"),
+            InlineKeyboardButton(text="🟢 Легко", callback_data=f"qcard_rate:{card_id}:5"),
+        ]
+    ])
+    full_text = f"🗂 {card['deck_title']}\n\n❓ {card['front_text']}\n\n💡 Ответ:\n{card['back_text']}"
+    if len(full_text) > 1000 and callback.message.photo:
+        full_text = full_text[:995] + "..."
+    elif len(full_text) > 4000:
+        full_text = full_text[:3995] + "..."
+
+    if callback.message.photo:
+        await callback.message.edit_caption(caption=full_text, reply_markup=kb)
+    else:
+        await callback.message.edit_text(text=full_text, reply_markup=kb)
+    await callback.answer()
+
+@dp.callback_query(F.data.startswith("qcard_rate:"))
+async def cb_quick_card_rate(callback: types.CallbackQuery):
+    _, card_id_str, q_str = callback.data.split(":")
+    uid = callback.from_user.id
+    await review_card(uid, int(card_id_str), int(q_str))
+    await callback.answer("Оценка сохранена в SM-2!")
+
+    # Сразу предлагаем следующую карточку
+    next_c = await get_random_due_card(uid)
+    if not next_c:
+        if callback.message.photo:
+            await callback.message.edit_caption(caption="🎉 Отлично! Все карточки на сегодня повторены.")
+        else:
+            await callback.message.edit_text("🎉 Отлично! Все карточки на сегодня повторены.")
+        return
+
+    kb = InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text="👁 Показать ответ", callback_data=f"qcard_show:{next_c['id']}")
+    ]])
+    text = f"🗂 {next_c['sphere_icon']} {next_c['deck_title']}\n\n❓ {next_c['front_text']}"
+    if next_c.get("image_file_id"):
+        await callback.message.delete()
+        await callback.message.answer_photo(photo=next_c["image_file_id"], caption=text, reply_markup=kb)
+    else:
+        if callback.message.photo:
+            await callback.message.delete()
+            await callback.message.answer(text, reply_markup=kb)
+        else:
+            await callback.message.edit_text(text, reply_markup=kb)
+
+
+
+
 PENDING_DUPLICATES = {}
 PENDING_DOCTOR_CARD_ID = {}
 
@@ -301,13 +533,17 @@ async def handle_text_words(message: types.Message):
 
         await update_card_bot(pending_card_id, merged["front"], merged["back"])
         PENDING_DOCTOR_CARD_ID.pop(uid, None)
-        await wait_msg.edit_text(
-            f"✅ Карточка в разделе **«{card['deck_title']}»** обновлена!\n\n"
-            f"**Ситуация и вопрос:**\n{merged['front']}\n\n"
-            f"**Итоговый разбор:**\n{merged['back']}",
-            parse_mode="Markdown"
-        )
+        res_text = (
+         f"✅ Карточка в разделе «{card['deck_title']}» обновлена!\n\n"
+         f"**Ситуация и вопрос:**\n{merged['front']}\n\n"
+         f"**Итоговый разбор:**\n{merged['back']}"
+     )
+        try:
+            await wait_msg.edit_text(res_text, parse_mode="Markdown")
+        except Exception:
+         await wait_msg.edit_text(res_text.replace("**", "").replace("*", ""))
         return
+
 
     if raw_text.startswith("/words"):
         raw_text = raw_text.replace("/words", "", 1).strip()
@@ -341,16 +577,19 @@ async def handle_text_words(message: types.Message):
 
         card_id = await add_card(deck_id, case_data["front"], case_data["back"])
         kb = InlineKeyboardMarkup(inline_keyboard=[[
-            InlineKeyboardButton(text="🩺 Добавить комментарий врача", callback_data=f"add_doc_comment:{card_id}")
-        ]])
-        await wait_msg.edit_text(
-            f"✅ Клинический кейс сохранён в раздел **«{deck_title}»**!\n\n"
-            f"**Ситуация и вопрос:**\n{case_data['front']}\n\n"
-            f"**Предварительный разбор:**\n{case_data['back']}",
-            reply_markup=kb,
-            parse_mode="Markdown"
-        )
-        return
+         InlineKeyboardButton(text="🩺 Добавить комментарий врача", callback_data=f"add_doc_comment:{card_id}")
+     ]])
+        res_text = (
+         f"✅ Клинический кейс сохранён в раздел «{deck_title}»!\n\n"
+         f"**Ситуация и вопрос:**\n{case_data['front']}\n\n"
+         f"**Предварительный разбор:**\n{case_data['back']}"
+     )
+    try:
+          await wait_msg.edit_text(res_text, reply_markup=kb, parse_mode="Markdown")
+    except Exception:
+         await wait_msg.edit_text(res_text.replace("**", "").replace("*", ""), reply_markup=kb)
+         return
+
 
     # --- ВЕТКА 2: РУЧНОЙ ВВОД И СЛОВАРЬ (general / language) ---
     manual_pairs = []
