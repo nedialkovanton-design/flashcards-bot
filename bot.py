@@ -577,19 +577,18 @@ async def handle_text_words(message: types.Message):
 
         card_id = await add_card(deck_id, case_data["front"], case_data["back"])
         kb = InlineKeyboardMarkup(inline_keyboard=[[
-         InlineKeyboardButton(text="🩺 Добавить комментарий врача", callback_data=f"add_doc_comment:{card_id}")
-     ]])
+            InlineKeyboardButton(text="🩺 Добавить комментарий врача", callback_data=f"add_doc_comment:{card_id}")
+        ]])
         res_text = (
-         f"✅ Клинический кейс сохранён в раздел «{deck_title}»!\n\n"
-         f"**Ситуация и вопрос:**\n{case_data['front']}\n\n"
-         f"**Предварительный разбор:**\n{case_data['back']}"
-     )
-    try:
-          await wait_msg.edit_text(res_text, reply_markup=kb, parse_mode="Markdown")
-    except Exception:
-         await wait_msg.edit_text(res_text.replace("**", "").replace("*", ""), reply_markup=kb)
-         return
-
+            f"✅ Клинический кейс сохранён в раздел «{deck_title}»!\n\n"
+            f"**Ситуация и вопрос:**\n{case_data['front']}\n\n"
+            f"**Предварительный разбор:**\n{case_data['back']}"
+        )
+        try:
+            await wait_msg.edit_text(res_text, reply_markup=kb, parse_mode="Markdown")
+        except Exception:
+            await wait_msg.edit_text(res_text.replace("**", "").replace("*", ""), reply_markup=kb)
+        return
 
     # --- ВЕТКА 2: РУЧНОЙ ВВОД И СЛОВАРЬ (general / language) ---
     manual_pairs = []
@@ -621,6 +620,15 @@ async def handle_text_words(message: types.Message):
         await add_cards_bulk(deck_id, manual_pairs)
         await message.answer(
             f"✅ Добавлено карточек в раздел **«{deck_title}»**: **{len(manual_pairs)}** шт.",
+            parse_mode="Markdown"
+        )
+        return
+
+    if sphere_mode != "language" and len(raw_text) > 200:
+        await message.answer(
+            f"ℹ️ Сейчас выбран обычный раздел **«{deck_title}»** (режим «Общая / Медицина»), а сообщение похоже на длинную заметку или клинический случай.\n\n"
+            "• Чтобы разобрать его как клинический кейс, переключитесь на раздел из сферы **🏥 Клиническая практика** через кнопку **«📂 Выбрать раздел»**.\n"
+            "• Чтобы сохранить карточку вручную, используйте формат: `Вопрос | Ответ`.",
             parse_mode="Markdown"
         )
         return
