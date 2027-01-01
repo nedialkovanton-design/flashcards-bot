@@ -523,6 +523,7 @@
             <input id="sphere-title" placeholder="Название сферы (напр. Акушерство)">
             <select id="sphere-mode">
                 <option value="general">🩺 Общая / Медицина</option>
+                <option value="clinical">🏥 Клиническая практика</option>
                 <option value="language">🗣️ Иностранный язык</option>
             </select>
             <button id="btn-create-sphere" class="btn" onclick="createSphere()">Создать</button>
@@ -818,6 +819,7 @@
             <input id="edit-sphere-title" placeholder="Название сферы">
             <select id="edit-sphere-mode">
                 <option value="general">🩺 Общая / Медицина</option>
+                <option value="clinical">🏥 Клиническая практика</option>
                 <option value="language">🗣️ Иностранный язык</option>
             </select>
             <button class="btn" onclick="saveSphereEdit()">Сохранить</button>
@@ -842,9 +844,19 @@
             <textarea id="edit-card-front" rows="3" placeholder="Вопрос / Термин"></textarea>
             <textarea id="edit-card-back" rows="4" placeholder="Ответ / Перевод"></textarea>
             <button class="btn" onclick="saveCardEdit()">Сохранить изменения</button>
+
+            <div id="doctor-comment-box" class="hidden"
+                style="margin-top:12px; padding-top:12px; border-top:1px solid rgba(128,128,128,0.2);">
+                <textarea id="doctor-comment-in" rows="3"
+                    placeholder="Введите объяснение врача / заведующей — ИИ объединит его с разбором..."></textarea>
+                <button id="btn-doc-comment" class="btn btn-sec" onclick="submitDoctorComment()">🩺 Дополнить
+                    объяснением врача (ИИ)</button>
+            </div>
+
             <button class="btn btn-sec" onclick="closeModal('modal-card')">Отмена</button>
         </div>
     </div>
+
 
     <script>
         const tg = window.Telegram.WebApp;
@@ -899,12 +911,15 @@
             const spheres = await apiRequest("/api/spheres");
             if (!spheres) return;
             const list = document.getElementById("spheres-list");
-            list.innerHTML = spheres.map(s => `
-            <div class="card-item" onclick='openDecks(${s.id}, ${JSON.stringify(s.title)}, ${JSON.stringify(s.icon)}, "${s.share_code}", ${s.is_owner}, ${JSON.stringify(s.mode || "general")})'>
-                <span>${s.icon} ${s.title}</span>
-                <span class="badge">${(s.mode || "").startsWith("language") ? "🗣️ Язык • " : ""}${s.is_owner ? 'Моя' : 'Общая'}</span>
-            </div>
-        `).join("");
+            list.innerHTML = spheres.map(s => {
+                const modeBadge = s.mode === "language" ? "🗣️ Язык • " : (s.mode === "clinical" ? "🏥 Практика • " : "");
+                return `
+                <div class="card-item" onclick='openDecks(${s.id}, ${JSON.stringify(s.title)}, ${JSON.stringify(s.icon)}, "${s.share_code}", ${s.is_owner}, ${JSON.stringify(s.mode || "general")})'>
+                    <span>${s.icon} ${s.title}</span>
+                    <span class="badge">${modeBadge}${s.is_owner ? 'Моя' : 'Общая'}</span>
+                </div>
+            `;
+            }).join("");
         }
 
         async function createSphere() {
@@ -927,16 +942,14 @@
         function openEditSphereModal() {
             document.getElementById("edit-sphere-title").value = curSphere.rawTitle;
             document.getElementById("edit-sphere-icon").value = curSphere.icon;
-            const isLang = (curSphere.mode || "").startsWith("language");
-            document.getElementById("edit-sphere-mode").value = isLang ? "language" : "general";
+            document.getElementById("edit-sphere-mode").value = curSphere.mode || "general";
             document.getElementById("modal-sphere").classList.remove("hidden");
         }
-
 
         async function saveSphereEdit() {
             const title = document.getElementById("edit-sphere-title").value.trim();
             const icon = document.getElementById("edit-sphere-icon").value.trim() || "📁";
-            const mode = getSphereModeValue("edit-sphere-mode", "edit-sphere-lang");
+            const mode = document.getElementById("edit-sphere-mode").value;
             if (!title) return;
             const res = await apiRequest(`/api/spheres/${curSphere.id}`, "PUT", { title, icon, mode });
             if (res && res.ok) {
@@ -947,6 +960,7 @@
                 closeModal("modal-sphere");
             }
         }
+
 
 
         function confirmDeleteSphere() {
@@ -1263,8 +1277,26 @@
             editingCardId = cardId;
             document.getElementById("edit-card-front").value = card.front_text;
             document.getElementById("edit-card-back").value = card.back_text;
+            document.getElementById("doctor-comment-in").value = "";
+            document.getElementById("doctor-comment-box").classList.toggle("hidden", curSphere.mode !== "clinical");
             document.getElementById("modal-card").classList.remove("hidden");
         }
+
+        async function submitDoctorComment() {
+            const comment = document.getElementById("doctor-comment-in").value.trim();
+            if (!comment) return;
+            const btn = document.getElementById("btn-doc-comment");
+            btn.disabled = true;
+            btn.innerText = "⏳ ИИ обрабатывает...";
+            const res = await apiRequest(`/api/cards/${editingCardId}/doctor-comment`, "POST", { comment });
+            btn.disabled = false;
+            btn.innerText = "🩺 Дополнить объяснением врача (ИИ)";
+            if (res && res.ok) {
+                closeModal("modal-card");
+                await refreshDeckData();
+            }
+        }
+
 
         async function saveCardEdit() {
             const front = document.getElementById("edit-card-front").value.trim();

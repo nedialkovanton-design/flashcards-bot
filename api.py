@@ -12,6 +12,7 @@ from database import (
     is_user_allowed, get_user_spheres, create_sphere, update_sphere, delete_sphere,
     get_decks, create_deck, update_deck, delete_deck,
     add_card, add_cards_bulk, get_deck_cards, update_card, delete_card,
+    get_card_by_id, update_card_bot,
     get_due_cards, review_card, join_by_share_code,
     get_deck_quizzes, add_quiz, add_quizzes_bulk, delete_quiz,
     get_deck_notes, get_note_detail, add_note, delete_note,
@@ -168,6 +169,24 @@ async def api_delete_card(card_id: int, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
     await delete_card(uid, card_id)
     return {"ok": True}
+
+class DoctorCommentIn(BaseModel):
+    comment: str
+@app.post("/api/cards/{card_id}/doctor-comment")
+async def api_card_doctor_comment(card_id: int, data: DoctorCommentIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    card = await get_card_by_id(card_id)
+    if not card or card["owner_id"] != uid:
+        raise HTTPException(status_code=404, detail="Card not found")
+
+    from bot import merge_doctor_comment_gemini
+    merged, err = await merge_doctor_comment_gemini(card["front_text"], card["back_text"], data.comment.strip())
+    if not merged:
+        raise HTTPException(status_code=500, detail=err or "AI error")
+
+    await update_card_bot(card_id, merged["front"], merged["back"])
+    return {"ok": True, "front": merged["front"], "back": merged["back"]}
+
 
 # --- Тесты ---
 @app.get("/api/quizzes/{deck_id}")

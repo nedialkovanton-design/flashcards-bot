@@ -294,12 +294,23 @@ async def join_by_share_code(user_id: int, code: str) -> dict:
     return {"ok": False, "error": "Неверный формат кода (нужен SPH-... или DCK-...)"}
 
 # --- Карточки и обучение (SM-2) ---
-async def add_card(deck_id: int, front: str, back: str, image_file_id: str = None):
+async def add_card(deck_id: int, front: str, back: str, image_file_id: str = None) -> int:
     p = await get_pool()
-    await p.execute(
-        "INSERT INTO cards (deck_id, front_text, back_text, image_file_id) VALUES ($1, $2, $3, $4)",
+    return await p.fetchval(
+        "INSERT INTO cards (deck_id, front_text, back_text, image_file_id) VALUES ($1, $2, $3, $4) RETURNING id",
         deck_id, front, back, image_file_id
     )
+
+async def get_card_by_id(card_id: int):
+    p = await get_pool()
+    row = await p.fetchrow("""
+        SELECT c.*, d.title AS deck_title, d.owner_id
+        FROM cards c
+        JOIN decks d ON c.deck_id = d.id
+        WHERE c.id = $1
+    """, card_id)
+    return dict(row) if row else None
+
 
 async def add_cards_bulk(deck_id: int, cards: list[tuple[str, str]]):
     p = await get_pool()
@@ -439,11 +450,14 @@ async def review_card(user_id: int, card_id: int, quality: int):
 async def get_active_deck(user_id: int):
     p = await get_pool()
     row = await p.fetchrow("""
-        SELECT d.id, d.title FROM users u
+        SELECT d.id, d.title, COALESCE(s.mode, 'general') AS sphere_mode
+        FROM users u
         JOIN decks d ON u.active_deck_id = d.id
+        LEFT JOIN spheres s ON d.sphere_id = s.id
         WHERE u.user_id = $1 AND d.owner_id = $1
     """, user_id)
-    return (row["id"], row["title"]) if row else None
+    return (row["id"], row["title"], row["sphere_mode"]) if row else None
+
 
 async def find_duplicate_card(deck_id: int, front_clean: str):
     p = await get_pool()

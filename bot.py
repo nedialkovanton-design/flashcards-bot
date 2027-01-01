@@ -9,7 +9,7 @@ from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton
 from dotenv import load_dotenv
 from database import (
     register_user, is_user_allowed, create_invite, use_invite,
-    get_active_deck, add_card, add_cards_bulk, add_note, find_duplicate_card, update_card_bot
+    get_active_deck, add_card, add_cards_bulk, add_note, find_duplicate_card, update_card_bot,get_card_by_id
 )
 
 load_dotenv()
@@ -122,10 +122,51 @@ async def handle_md_document(message: types.Message):
 
 import re
 
-async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, str]], str]:
+async def _call_gemini_json(prompt: str) -> tuple[dict | list | None, str]:
     if not GEMINI_API_KEY:
-        return [], "Не задан GEMINI_API_KEY"
+        return None, "Не задан GEMINI_API_KEY"
 
+    sub = "generativelanguage"
+    host = f"{sub}.googleapis.com"
+    path = "/v1beta/models/gemini-3.5-flash-lite:generateContent"
+    url = f"https://{host}{path}"
+
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": GEMINI_API_KEY.strip()
+    }
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.25,
+            "responseMimeType": "application/json"
+        }
+    }
+
+    last_err = ""
+    async with httpx.AsyncClient(timeout=35.0) as client:
+        for attempt in range(3):
+            try:
+                resp = await client.post(url, headers=headers, json=payload)
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
+                    last_err = f"HTTP {resp.status_code}"
+                    await asyncio.sleep(1.5)
+                    continue
+                if resp.status_code != 200:
+                    return None, f"HTTP {resp.status_code}: {resp.text[:180]}"
+
+                data = resp.json()
+                text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
+                return json.loads(text), ""
+            except Exception as e:
+                last_err = str(e)
+                if attempt < 2:
+                    await asyncio.sleep(1.5)
+    return None, last_err
+
+
+async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, str]], str]:
     prompt = (
         "Ты помогаешь учить иностранные языки. Пользователь прислал слово, фразу или список слов.\n"
         "Для КАЖДОГО слова или фразы составь учебную флешкарту и верни СТРОГО JSON-массив объектов вида:\n"
@@ -144,79 +185,174 @@ async def generate_vocab_cards_gemini(raw_text: str) -> tuple[list[tuple[str, st
         f"Входной текст:\n{raw_text}"
     )
 
-    sub = "generativelanguage"
-    host = f"{sub}.googleapis.com"
-    path = "/v1beta/models/gemini-3.5-flash-lite:generateContent"
-    url = f"https://{host}{path}"
+    items, err = await _call_gemini_json(prompt)
+    if not isinstance(items, list):
+        return [], err or "Некорректный формат ответа ИИ"
 
-    headers = {
-        "Content-Type": "application/json",
-        "x-goog-api-key": GEMINI_API_KEY.strip()
-    }
-    payload = {
-        "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.3,
-            "responseMimeType": "application/json"
-        }
-    }
+    pairs = [
+        (
+            re.sub(r"<br\s*/?>", "\n", item["front"], flags=re.IGNORECASE).strip(),
+            re.sub(r"<br\s*/?>", "\n", item["back"], flags=re.IGNORECASE).strip()
+        )
+        for item in items if isinstance(item, dict) and item.get("front") and item.get("back")
+    ]
+    return pairs, ""
 
-    last_err = ""
-    async with httpx.AsyncClient(timeout=30.0) as client:
-        for attempt in range(3):
-            try:
-                resp = await client.post(url, headers=headers, json=payload)
-                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 2:
-                    last_err = f"HTTP {resp.status_code}"
-                    await asyncio.sleep(1.5)
-                    continue
-                if resp.status_code != 200:
-                    return [], f"HTTP {resp.status_code}: {resp.text[:180]}"
 
-                data = resp.json()
-                text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text).strip()
-                items = json.loads(text)
-                pairs = [
-                    (
-                        re.sub(r"<br\s*/?>", "\n", item["front"], flags=re.IGNORECASE).strip(),
-                        re.sub(r"<br\s*/?>", "\n", item["back"], flags=re.IGNORECASE).strip()
-                    )
-                    for item in items if item.get("front") and item.get("back")
-                ]
-                return pairs, ""
-            except Exception as e:
-                last_err = str(e)
-                if attempt < 2:
-                    await asyncio.sleep(1.5)
-                    continue
+async def generate_clinical_case_gemini(raw_text: str) -> tuple[dict | None, str]:
+    prompt = (
+        "Ты — клинический наставник по акушерству и гинекологии (уровень РНПЦ / доказательной медицины).\n"
+        "Врач прислал сырое наблюдение с обхода или дежурства, когда тактика на практике отличалась от стандартных клинических рекомендаций.\n"
+        "Верни СТРОГО JSON-объект вида:\n"
+        '{"front": "...", "back": "..."}\n\n'
+        "Правила оформления:\n"
+        "1. АНОНИМИЗАЦИЯ: полностью удали или замени любые персональные данные (ФИО, инициалы, номера историй болезни, точные даты рождения, номера палат) на обезличенные (например: «Пациентка, 32 нед. беременности»).\n"
+        "2. Поле front: краткая структурированная формулировка клинической ситуации и вопроса (чтобы повторять это как врачебный кейс).\n"
+        "3. Поле back (используй аккуратный Markdown — жирный шрифт и маркированные списки):\n"
+        "   - **📋 Суть наблюдения:** очищенная и грамотно сформулированная клиническая заметка.\n"
+        "   - **🤖 Предварительный разбор ИИ (по гайдлайнам):** возможные причины отклонения от стандартного алгоритма (скрытые факторы риска, коморбидность, профилактика осложнений, особенности стационара 3-го уровня).\n"
+        "   - **❓ Что уточнить у врача / заведующей:** 1–2 точечных вопроса.\n"
+        "4. Пиши чётко, профессиональным медицинским языком без воды.\n\n"
+        f"Наблюдение врача:\n{raw_text}"
+    )
+    res, err = await _call_gemini_json(prompt)
+    if not isinstance(res, dict) or not res.get("front") or not res.get("back"):
+        return None, err or "Некорректный формат ответа ИИ"
+    return {
+        "front": re.sub(r"<br\s*/?>", "\n", res["front"], flags=re.IGNORECASE).strip(),
+        "back": re.sub(r"<br\s*/?>", "\n", res["back"], flags=re.IGNORECASE).strip(),
+    }, ""
 
-    return [], last_err
+
+async def merge_doctor_comment_gemini(front: str, old_back: str, doctor_comment: str) -> tuple[dict | None, str]:
+    prompt = (
+        "Ты — клинический наставник по акушерству и гинекологии. У нас есть учебная карточка по клиническому случаю и реальное объяснение лечащего врача / заведующей отделением.\n"
+        "Объедини их в эталонный клинический разбор и верни СТРОГО JSON-объект:\n"
+        '{"front": "...", "back": "..."}\n\n'
+        "Правила оформления:\n"
+        "1. Сохрани строгую анонимность (никаких ФИО и номеров историй).\n"
+        "2. Поле front: оставь клиническую ситуацию и вопрос (можно слегка уточнить вводные, если врач их дополнил).\n"
+        "3. Поле back (Markdown):\n"
+        "   - **🩺 Объяснение и тактика врача:** чётко зафиксируй реальную логику принятия решения.\n"
+        "   - **📚 Клиническое обоснование и связь с протоколами:** сопоставь теорию с реальной тактикой, при необходимости скорректируй и дополни объяснение с точки зрения патогенеза и клинических рекомендаций.\n"
+        "   - **💡 Ключевой вывод для практики:** 1–2 предложения.\n\n"
+        f"Исходный вопрос (front):\n{front}\n\n"
+        f"Предыдущий разбор (back):\n{old_back}\n\n"
+        f"Комментарий врача:\n{doctor_comment}"
+    )
+    res, err = await _call_gemini_json(prompt)
+    if not isinstance(res, dict) or not res.get("front") or not res.get("back"):
+        return None, err or "Некорректный формат ответа ИИ"
+    return {
+        "front": re.sub(r"<br\s*/?>", "\n", res["front"], flags=re.IGNORECASE).strip(),
+        "back": re.sub(r"<br\s*/?>", "\n", res["back"], flags=re.IGNORECASE).strip(),
+    }, ""
+
 
 PENDING_DUPLICATES = {}
+PENDING_DOCTOR_CARD_ID = {}
+
+
+@dp.callback_query(F.data.startswith("add_doc_comment:"))
+async def start_doctor_comment(callback: types.CallbackQuery):
+    card_id = int(callback.data.split(":", 1)[1])
+    uid = callback.from_user.id
+    card = await get_card_by_id(card_id)
+    if not card or card["owner_id"] != uid:
+        await callback.answer("Карточка не найдена или была удалена.", show_alert=True)
+        return
+
+    PENDING_DOCTOR_CARD_ID[uid] = card_id
+    await callback.message.answer(
+        f"🩺 Напишите **объяснение врача / заведующей** для кейса из раздела «{card['deck_title']}».\n"
+        "Я объединю его с разбором, при необходимости дополню обоснование по протоколам и обновлю эту же карточку.\n\n"
+        "Для отмены отправьте `/cancel`.",
+        parse_mode="Markdown"
+    )
+    await callback.answer()
+
 
 @dp.message(F.text & ~F.text.startswith("/start") & ~F.text.startswith("/invite"))
 async def handle_text_words(message: types.Message):
-    if not await is_user_allowed(message.from_user.id):
+    uid = message.from_user.id
+    if not await is_user_allowed(uid):
         return
 
     raw_text = (message.text or "").strip()
+
+    if raw_text == "/cancel" and uid in PENDING_DOCTOR_CARD_ID:
+        PENDING_DOCTOR_CARD_ID.pop(uid, None)
+        await message.answer("❌ Ввод объяснения врача отменён.")
+        return
+
+    pending_card_id = PENDING_DOCTOR_CARD_ID.get(uid)
+    if pending_card_id:
+        card = await get_card_by_id(pending_card_id)
+        if not card:
+            PENDING_DOCTOR_CARD_ID.pop(uid, None)
+            await message.answer("⚠️ Карточка не найдена в базе.")
+            return
+
+        wait_msg = await message.answer("⏳ Объединяю объяснение врача с разбором и обновляю карточку...")
+        merged, err_msg = await merge_doctor_comment_gemini(card["front_text"], card["back_text"], raw_text)
+        if not merged:
+            await wait_msg.edit_text(f"❌ Не удалось обновить карточку ({err_msg}). Попробуйте ещё раз или /cancel.")
+            return
+
+        await update_card_bot(pending_card_id, merged["front"], merged["back"])
+        PENDING_DOCTOR_CARD_ID.pop(uid, None)
+        await wait_msg.edit_text(
+            f"✅ Карточка в разделе **«{card['deck_title']}»** обновлена!\n\n"
+            f"**Ситуация и вопрос:**\n{merged['front']}\n\n"
+            f"**Итоговый разбор:**\n{merged['back']}",
+            parse_mode="Markdown"
+        )
+        return
+
     if raw_text.startswith("/words"):
         raw_text = raw_text.replace("/words", "", 1).strip()
 
     if not raw_text:
         await message.answer(
-            "Отправьте слово, фразу или список слов (каждое с новой строки) — я сам подберу перевод, транскрипцию и примеры.\n\n"
-            "Также можно задать свой перевод вручную в формате:\n`слово | перевод || пример`",
+            "Отправьте слово, фразу или клиническое наблюдение (в зависимости от режима активного раздела).\n\n"
+            "Также можно задать карточку вручную:\n`Вопрос | Ответ`",
             parse_mode="Markdown"
         )
         return
 
-    active_deck = await get_active_deck(message.from_user.id)
+    active_deck = await get_active_deck(uid)
     if not active_deck:
-        await message.answer("Сначала откройте нужный раздел в Mini App, чтобы бот знал, куда сохранить слова.")
+        await message.answer("Сначала откройте нужный раздел в Mini App, чтобы бот знал, куда сохранить карточку.")
         return
 
+    deck_id, deck_title, sphere_mode = active_deck
+
+    # --- ВЕТКА 1: КЛИНИЧЕСКАЯ ПРАКТИКА (mode == 'clinical') ---
+    if sphere_mode == "clinical":
+        if not GEMINI_API_KEY:
+            await message.answer("⚠️ Не задан `GEMINI_API_KEY` в настройках сервера.", parse_mode="Markdown")
+            return
+
+        wait_msg = await message.answer("🏥 Анонимизирую наблюдение и готовлю предварительный разбор...")
+        case_data, err_msg = await generate_clinical_case_gemini(raw_text)
+        if not case_data:
+            await wait_msg.edit_text(f"❌ Не удалось разобрать случай ({err_msg}).")
+            return
+
+        card_id = await add_card(deck_id, case_data["front"], case_data["back"])
+        kb = InlineKeyboardMarkup(inline_keyboard=[[
+            InlineKeyboardButton(text="🩺 Добавить комментарий врача", callback_data=f"add_doc_comment:{card_id}")
+        ]])
+        await wait_msg.edit_text(
+            f"✅ Клинический кейс сохранён в раздел **«{deck_title}»**!\n\n"
+            f"**Ситуация и вопрос:**\n{case_data['front']}\n\n"
+            f"**Предварительный разбор:**\n{case_data['back']}",
+            reply_markup=kb,
+            parse_mode="Markdown"
+        )
+        return
+
+    # --- ВЕТКА 2: РУЧНОЙ ВВОД И СЛОВАРЬ (general / language) ---
     manual_pairs = []
     lines = [l.strip() for l in raw_text.splitlines() if l.strip()]
     all_manual = True
@@ -243,9 +379,9 @@ async def handle_text_words(message: types.Message):
             break
 
     if all_manual and manual_pairs:
-        await add_cards_bulk(active_deck[0], manual_pairs)
+        await add_cards_bulk(deck_id, manual_pairs)
         await message.answer(
-            f"✅ Добавлено карточек в раздел **«{active_deck[1]}»**: **{len(manual_pairs)}** шт.",
+            f"✅ Добавлено карточек в раздел **«{deck_title}»**: **{len(manual_pairs)}** шт.",
             parse_mode="Markdown"
         )
         return
@@ -265,34 +401,35 @@ async def handle_text_words(message: types.Message):
     dups = []
     for front, back in ai_pairs:
         base_word = front.split("[")[0].split("—")[0].strip()
-        existing = await find_duplicate_card(active_deck[0], base_word)
+        existing = await find_duplicate_card(deck_id, base_word)
         if existing:
             dups.append((existing, front, back))
         else:
-            await add_card(active_deck[0], front, back)
+            await add_card(deck_id, front, back)
             added_count += 1
 
     if added_count > 0:
         await wait_msg.edit_text(
-            f"✅ В раздел **«{active_deck[1]}»** добавлено новых карточек: **{added_count}**",
+            f"✅ В раздел **«{deck_title}»** добавлено новых карточек: **{added_count}**",
             parse_mode="Markdown"
         )
     else:
         await wait_msg.delete()
 
     for idx, (existing, front, back) in enumerate(dups):
-        key = f"{message.from_user.id}_{message.message_id}_{idx}"
-        PENDING_DUPLICATES[key] = (active_deck[0], existing, front, back)
+        key = f"{uid}_{message.message_id}_{idx}"
+        PENDING_DUPLICATES[key] = (deck_id, existing, front, back)
         kb = InlineKeyboardMarkup(inline_keyboard=[[
             InlineKeyboardButton(text="🔄 Обновить старую", callback_data=f"dup_upd:{key}"),
             InlineKeyboardButton(text="➕ Добавить новой", callback_data=f"dup_new:{key}")
         ]])
         await message.answer(
-            f"⚠️ Слово **{front}** уже есть в разделе «{active_deck[1]}».\n\n"
+            f"⚠️ Слово **{front}** уже есть в разделе «{deck_title}».\n\n"
             f"**Текущий перевод:**\n{existing['back_text'][:200]}...\n\nЧто сделать?",
             reply_markup=kb,
             parse_mode="Markdown"
         )
+
 
 @dp.callback_query(F.data.startswith(("dup_upd:", "dup_new:")))
 async def handle_duplicate_choice(callback: types.CallbackQuery):
@@ -311,3 +448,4 @@ async def handle_duplicate_choice(callback: types.CallbackQuery):
         await add_card(deck_id, new_front, new_back)
         await callback.message.edit_text(f"➕ Карточка **{new_front}** добавлена отдельно!", parse_mode="Markdown")
     await callback.answer()
+
