@@ -37,26 +37,29 @@ def get_main_keyboard():
 @dp.startup()
 async def on_bot_startup():
     await bot.set_my_commands([
-        BotCommand(command="start", description="🚀 Запустить бота и открыть меню")
+        BotCommand(command="info", description="📖 Инструкция и форматы карточек"),
+        BotCommand(command="start", description="🚀 Перезапустить бота")
     ])
     if WEBAPP_URL:
         await bot.set_chat_menu_button(
             menu_button=MenuButtonWebApp(text="🗂 Приложение", web_app=WebAppInfo(url=WEBAPP_URL))
         )
 
+
 def get_bottom_menu(is_admin: bool = False) -> ReplyKeyboardMarkup:
     rows = [
         [KeyboardButton(text="📂 Выбрать раздел"), KeyboardButton(text="🎲 Быстрая карточка")]
     ]
     if is_admin:
-        rows.append([KeyboardButton(text="🎟 Пригласить"), KeyboardButton(text="🚀 Старт")])
+        rows.append([KeyboardButton(text="🎟 Пригласить"), KeyboardButton(text="ℹ️ Info")])
     else:
-        rows.append([KeyboardButton(text="🚀 Старт")])
+        rows.append([KeyboardButton(text="ℹ️ Info")])
     return ReplyKeyboardMarkup(
         keyboard=rows,
         resize_keyboard=True,
         is_persistent=True
     )
+
 
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message, command: CommandObject):
@@ -97,9 +100,33 @@ async def cmd_start(message: types.Message, command: CommandObject):
 
     await message.answer("⛔ Это приватный бот. Для доступа нужна персональная ссылка-приглашение.")
 
-@dp.message(F.text == "🚀 Старт")
-async def btn_start(message: types.Message):
-    await cmd_start(message, CommandObject(command="start"))
+@dp.message(Command("info"))
+@dp.message(F.text == "ℹ️ Info")
+async def btn_info(message: types.Message):
+    if not await is_user_allowed(message.from_user.id):
+        return
+
+    guide_text = (
+        "📖 **Краткий гайд по боту Synapse**\n\n"
+        "**1. С чего начать**\n"
+        "• Нажмите **«📂 Выбрать раздел»**, чтобы указать, куда бот будет сохранять новые карточки и файлы (или просто откройте нужный раздел в Mini App по синей кнопке **«🗂 Приложение»** слева).\n\n"
+        "**2. Как добавлять карточки через чат**\n"
+        "• **Вручную (любой раздел):** напишите `Вопрос | Ответ` (можно списком с новой строки).\n"
+        "• **С картинкой:** отправьте фото и в подписи укажите `Вопрос | Ответ`.\n"
+        "• **Иностранные слова (в сфере «🗣 Язык»):** просто отправьте слово, фразу или список слов — ИИ сам добавит транскрипцию, перевод, формы глаголов и 3 примера.\n"
+        "• **Клинический случай (в сфере «🏥 Практика»):** опишите наблюдение с обхода своими словами — ИИ обезличит данные, сформулирует задачу и сделает разбор по клинрекам. После разговора с врачом нажмите **«🩺 Добавить комментарий врача»**, чтобы дополнить карточку.\n\n"
+        "**3. Конспекты (.md файлы)**\n"
+        "• Отправьте `.md`-файл документом в чат — он сохранится во вкладку **«Файлы»** активного раздела.\n\n"
+        "**4. Повторение и доступ**\n"
+        "• **«🎲 Быстрая карточка»** — тренировка одной карточки прямо в чате по алгоритму SM-2.\n"
+        "• Внутри Mini App можно делиться целыми сферами (`SPH-...`) и разделами (`DCK-...`) по коду доступа."
+    )
+    await message.answer(
+        guide_text,
+        reply_markup=get_main_keyboard(),
+        parse_mode="Markdown"
+    )
+
 
 
 
