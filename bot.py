@@ -5,7 +5,7 @@ import json
 import httpx
 from aiogram import Bot, Dispatcher, types, F
 from aiogram.filters import CommandStart, CommandObject, Command
-from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.types import WebAppInfo, InlineKeyboardMarkup, InlineKeyboardButton, ReplyKeyboardMarkup, KeyboardButton, MenuButtonWebApp
 from dotenv import load_dotenv
 from database import (
     register_user, is_user_allowed, create_invite, use_invite,
@@ -31,14 +31,22 @@ def get_main_keyboard():
         [InlineKeyboardButton(text="🗂 Открыть карточки", web_app=WebAppInfo(url=WEBAPP_URL))]
     ])
 
+@dp.startup()
+async def on_bot_startup():
+    if WEBAPP_URL:
+        await bot.set_chat_menu_button(
+            menu_button=MenuButtonWebApp(text="Открыть приложение", web_app=WebAppInfo(url=WEBAPP_URL))
+        )
+
+
 def get_bottom_menu(is_admin: bool = False) -> ReplyKeyboardMarkup:
     rows = [
-        [KeyboardButton(text="📂 Выбрать раздел"), KeyboardButton(text="📊 На сегодня")],
-        [KeyboardButton(text="🎲 Быстрая карточка")]
+        [KeyboardButton(text="📂 Выбрать раздел"), KeyboardButton(text="🎲 Быстрая карточка")]
     ]
     if is_admin:
-        rows[1].append(KeyboardButton(text="🎟 Пригласить"))
+        rows.append([KeyboardButton(text="🎟 Пригласить")])
     return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+
 
 @dp.message(CommandStart())
 async def cmd_start(message: types.Message, command: CommandObject):
