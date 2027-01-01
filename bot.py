@@ -44,8 +44,14 @@ def get_bottom_menu(is_admin: bool = False) -> ReplyKeyboardMarkup:
         [KeyboardButton(text="📂 Выбрать раздел"), KeyboardButton(text="🎲 Быстрая карточка")]
     ]
     if is_admin:
-        rows.append([KeyboardButton(text="🎟 Пригласить")])
-    return ReplyKeyboardMarkup(keyboard=rows, resize_keyboard=True)
+        rows.append([KeyboardButton(text="🎟 Пригласить"), KeyboardButton(text="🚀 Старт")])
+    else:
+        rows.append([KeyboardButton(text="🚀 Старт")])
+    return ReplyKeyboardMarkup(
+        keyboard=rows,
+        resize_keyboard=True,
+        is_persistent=True
+    )
 
 
 @dp.message(CommandStart())
@@ -275,6 +281,11 @@ async def merge_doctor_comment_gemini(front: str, old_back: str, doctor_comment:
 @dp.message(F.text == "🎟 Пригласить")
 async def btn_invite(message: types.Message):
     await cmd_invite(message)
+
+@dp.message(F.text == "🚀 Старт")
+async def btn_start(message: types.Message):
+    await cmd_start(message, CommandObject(command="start"))
+
 
 @dp.message(F.text == "📂 Выбрать раздел")
 async def btn_choose_deck(message: types.Message):
