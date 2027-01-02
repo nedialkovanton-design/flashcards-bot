@@ -1069,7 +1069,6 @@
             document.getElementById("decks-list").innerHTML = decks.map(d => `
             <div class="card-item" onclick='openStudy(${d.id}, ${JSON.stringify(d.title)}, "${d.share_code}", ${d.is_owner})'>
                 <span>🗂 ${d.title}</span>
-                <span class="badge">${d.total_cards} карт.</span>
             </div>
         `).join("") || "<p style='color:var(--hint)'>Пока нет разделов</p>";
         }
