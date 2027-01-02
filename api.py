@@ -17,7 +17,7 @@ from database import (
     get_deck_quizzes, add_quiz, add_quizzes_bulk, delete_quiz,
     get_deck_notes, get_note_detail, add_note, delete_note,
     save_quiz_answer, get_deck_stats, reset_deck_progress,
-    get_sphere_mix_cards, get_sphere_mix_quizzes
+    get_sphere_mix_cards, get_sphere_mix_quizzes, delete_cards_bulk, delete_quizzes_bulk
 )
 
 load_dotenv()
@@ -169,6 +169,22 @@ async def api_delete_card(card_id: int, x_tg_data: str = Header(None)):
     uid = verify_telegram_user(x_tg_data)
     await delete_card(uid, card_id)
     return {"ok": True}
+
+class BulkDeleteIn(BaseModel):
+    ids: list[int]
+
+@app.post("/api/cards/bulk-delete")
+async def api_delete_cards_bulk(data: BulkDeleteIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await delete_cards_bulk(uid, data.ids)
+    return {"ok": True}
+
+@app.post("/api/quizzes/bulk-delete")
+async def api_delete_quizzes_bulk(data: BulkDeleteIn, x_tg_data: str = Header(None)):
+    uid = verify_telegram_user(x_tg_data)
+    await delete_quizzes_bulk(uid, data.ids)
+    return {"ok": True}
+
 
 class DoctorCommentIn(BaseModel):
     comment: str

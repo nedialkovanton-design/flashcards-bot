@@ -710,3 +710,35 @@ async def get_random_due_card(user_id: int):
         LIMIT 1
     """, user_id, now)
     return dict(row) if row else None
+
+async def delete_cards_bulk(user_id: int, card_ids: list[int]):
+    if not card_ids:
+        return
+    p = await get_pool()
+    async with p.acquire() as conn:
+        owned_ids = [
+            r["id"] for r in await conn.fetch("""
+                SELECT c.id FROM cards c
+                JOIN decks d ON c.deck_id = d.id
+                WHERE c.id = ANY($1::int[]) AND d.owner_id = $2
+            """, card_ids, user_id)
+        ]
+        if owned_ids:
+            await conn.execute("DELETE FROM user_progress WHERE card_id = ANY($1::int[])", owned_ids)
+            await conn.execute("DELETE FROM cards WHERE id = ANY($1::int[])", owned_ids)
+
+async def delete_quizzes_bulk(user_id: int, quiz_ids: list[int]):
+    if not quiz_ids:
+        return
+    p = await get_pool()
+    async with p.acquire() as conn:
+        owned_ids = [
+            r["id"] for r in await conn.fetch("""
+                SELECT q.id FROM quizzes q
+                JOIN decks d ON q.deck_id = d.id
+                WHERE q.id = ANY($1::int[]) AND d.owner_id = $2
+            """, quiz_ids, user_id)
+        ]
+        if owned_ids:
+            await conn.execute("DELETE FROM quiz_progress WHERE quiz_id = ANY($1::int[])", owned_ids)
+            await conn.execute("DELETE FROM quizzes WHERE id = ANY($1::int[])", owned_ids)

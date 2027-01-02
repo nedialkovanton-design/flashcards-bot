@@ -716,8 +716,19 @@
                         id="cards-db-count">0</span>)</button>
                 <div id="cards-db-box" class="hidden" style="margin-top:12px;">
                     <input id="search-cards" placeholder="🔍 Поиск по карточкам раздела..." oninput="renderAllCards()">
+                    <div id="cards-bulk-bar" class="hidden"
+                        style="display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap;">
+                        <button type="button" id="btn-toggle-sel-cards" class="icon-btn"
+                            onclick="toggleCardSelectMode()">☑️ Выбрать несколько</button>
+                        <button type="button" id="btn-sel-all-cards" class="icon-btn hidden"
+                            onclick="selectAllFilteredCards()">Выделить все</button>
+                        <button type="button" id="btn-del-sel-cards" class="icon-btn hidden"
+                            style="color:var(--danger); font-weight:600;" onclick="confirmBulkDeleteCards()">🗑️ Удалить
+                            (0)</button>
+                    </div>
                     <div id="all-cards-list"></div>
                 </div>
+
 
                 <div id="add-card-section" style="margin-top:8px;">
                     <input type="file" id="nlm-cards-input" accept=".csv" class="hidden"
@@ -797,8 +808,19 @@
                 <button class="btn btn-sec" onclick="toggleBox('quizzes-db-box')">📚 База тестов (<span
                         id="quizzes-db-count">0</span>)</button>
                 <div id="quizzes-db-box" class="hidden" style="margin-top:12px;">
+                    <div id="quizzes-bulk-bar" class="hidden"
+                        style="display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap;">
+                        <button type="button" id="btn-toggle-sel-quizzes" class="icon-btn"
+                            onclick="toggleQuizSelectMode()">☑️ Выбрать несколько</button>
+                        <button type="button" id="btn-sel-all-quizzes" class="icon-btn hidden"
+                            onclick="selectAllQuizzes()">Выделить все</button>
+                        <button type="button" id="btn-del-sel-quizzes" class="icon-btn hidden"
+                            style="color:var(--danger); font-weight:600;" onclick="confirmBulkDeleteQuizzes()">🗑️
+                            Удалить (0)</button>
+                    </div>
                     <div id="manage-quizzes-list"></div>
                 </div>
+
 
             </div>
         </div>
@@ -1218,6 +1240,10 @@
 
         async function refreshDeckData() {
             isPracticeAllMode = false;
+            cardSelectMode = false;
+            selectedCardIds.clear();
+            quizSelectMode = false;
+            selectedQuizIds.clear();
             document.getElementById("practice-mode-banner").classList.add("hidden");
             document.getElementById("cards-db-box").classList.add("hidden");
             document.getElementById("quizzes-db-box").classList.add("hidden");
@@ -1332,28 +1358,89 @@
         }
 
 
+        let cardSelectMode = false;
+        let selectedCardIds = new Set();
+
+        function toggleCardSelectMode() {
+            cardSelectMode = !cardSelectMode;
+            selectedCardIds.clear();
+            renderAllCards();
+        }
+
+        function toggleCardSelection(id) {
+            if (selectedCardIds.has(id)) selectedCardIds.delete(id);
+            else selectedCardIds.add(id);
+            renderAllCards();
+        }
+
+        function selectAllFilteredCards() {
+            const query = document.getElementById("search-cards").value.toLowerCase().trim();
+            const filtered = allDeckCards.filter(c =>
+                c.front_text.toLowerCase().includes(query) || c.back_text.toLowerCase().includes(query)
+            );
+            const allSelected = filtered.length > 0 && filtered.every(c => selectedCardIds.has(c.id));
+            if (allSelected) {
+                filtered.forEach(c => selectedCardIds.delete(c.id));
+            } else {
+                filtered.forEach(c => selectedCardIds.add(c.id));
+            }
+            renderAllCards();
+        }
+
+        async function confirmBulkDeleteCards() {
+            const ids = [...selectedCardIds];
+            if (ids.length === 0) return;
+            tg.showConfirm(`Удалить выбранные карточки (${ids.length} шт.) навсегда?`, async (ok) => {
+                if (!ok) return;
+                const res = await apiRequest("/api/cards/bulk-delete", "POST", { ids });
+                if (res && res.ok) {
+                    cardSelectMode = false;
+                    selectedCardIds.clear();
+                    await refreshDeckData();
+                }
+            });
+        }
+
         function renderAllCards() {
             const query = document.getElementById("search-cards").value.toLowerCase().trim();
             const filtered = allDeckCards.filter(c =>
                 c.front_text.toLowerCase().includes(query) || c.back_text.toLowerCase().includes(query)
             );
+
+            const bulkBar = document.getElementById("cards-bulk-bar");
+            bulkBar.classList.toggle("hidden", !curDeck.isOwner || allDeckCards.length === 0);
+            document.getElementById("btn-toggle-sel-cards").innerText = cardSelectMode ? "✖️ Отмена" : "☑️ Выбрать несколько";
+            document.getElementById("btn-sel-all-cards").classList.toggle("hidden", !cardSelectMode);
+            const delBtn = document.getElementById("btn-del-sel-cards");
+            delBtn.classList.toggle("hidden", !cardSelectMode || selectedCardIds.size === 0);
+            delBtn.innerText = `🗑️ Удалить (${selectedCardIds.size})`;
+
             const container = document.getElementById("all-cards-list");
             if (filtered.length === 0) {
                 container.innerHTML = "<p style='color:var(--hint); text-align:center;'>Карточек не найдено</p>";
                 return;
             }
-            container.innerHTML = filtered.map(c => `
-            <div class="manage-card">
-                <div class="manage-card-front">${c.image_file_id ? '🖼 ' : ''}${escapeHtml(c.front_text)}</div>
-                <div class="manage-card-back">${escapeHtml(c.back_text)}</div>
-                ${curDeck.isOwner ? `
-                <div class="manage-actions">
-                    <button class="icon-btn" onclick="openEditCardModal(${c.id})">✏️ Изменить</button>
-                    <button class="icon-btn" style="color:var(--danger)" onclick="confirmDeleteCard(${c.id})">🗑️ Удалить</button>
-                </div>` : ''}
-            </div>
-        `).join("");
+            container.innerHTML = filtered.map(c => {
+                const checked = selectedCardIds.has(c.id);
+                return `
+                <div class="manage-card" ${cardSelectMode ? `onclick="toggleCardSelection(${c.id})" style="cursor:pointer; border: 2px solid ${checked ? 'var(--btn)' : 'transparent'};"` : ''}>
+                    <div style="display:flex; align-items:flex-start; gap:10px;">
+                        ${cardSelectMode ? `<input type="checkbox" ${checked ? 'checked' : ''} style="width:20px; height:20px; margin:2px 0 0; flex-shrink:0; pointer-events:none;">` : ''}
+                        <div style="flex:1; min-width:0;">
+                            <div class="manage-card-front">${c.image_file_id ? '🖼 ' : ''}${escapeHtml(c.front_text)}</div>
+                            <div class="manage-card-back">${escapeHtml(c.back_text)}</div>
+                        </div>
+                    </div>
+                    ${(curDeck.isOwner && !cardSelectMode) ? `
+                    <div class="manage-actions">
+                        <button class="icon-btn" onclick="openEditCardModal(${c.id})">✏️ Изменить</button>
+                        <button class="icon-btn" style="color:var(--danger)" onclick="confirmDeleteCard(${c.id})">🗑️ Удалить</button>
+                    </div>` : ''}
+                </div>
+            `;
+            }).join("");
         }
+
 
         function openEditCardModal(cardId) {
             const card = allDeckCards.find(c => c.id === cardId);
@@ -1804,20 +1891,75 @@
             }
         }
 
+        let quizSelectMode = false;
+        let selectedQuizIds = new Set();
+
+        function toggleQuizSelectMode() {
+            quizSelectMode = !quizSelectMode;
+            selectedQuizIds.clear();
+            renderManageQuizzes();
+        }
+
+        function toggleQuizSelection(id) {
+            if (selectedQuizIds.has(id)) selectedQuizIds.delete(id);
+            else selectedQuizIds.add(id);
+            renderManageQuizzes();
+        }
+
+        function selectAllQuizzes() {
+            const allSelected = allDeckQuizzes.length > 0 && allDeckQuizzes.every(q => selectedQuizIds.has(q.id));
+            if (allSelected) selectedQuizIds.clear();
+            else allDeckQuizzes.forEach(q => selectedQuizIds.add(q.id));
+            renderManageQuizzes();
+        }
+
+        async function confirmBulkDeleteQuizzes() {
+            const ids = [...selectedQuizIds];
+            if (ids.length === 0) return;
+            tg.showConfirm(`Удалить выбранные вопросы (${ids.length} шт.) навсегда?`, async (ok) => {
+                if (!ok) return;
+                const res = await apiRequest("/api/quizzes/bulk-delete", "POST", { ids });
+                if (res && res.ok) {
+                    quizSelectMode = false;
+                    selectedQuizIds.clear();
+                    await refreshDeckData();
+                }
+            });
+        }
+
         function renderManageQuizzes() {
             const list = document.getElementById("manage-quizzes-list");
-            if (!curDeck.isOwner) { list.innerHTML = ""; return; }
+            const bulkBar = document.getElementById("quizzes-bulk-bar");
+            if (!curDeck.isOwner) {
+                list.innerHTML = "";
+                bulkBar.classList.add("hidden");
+                return;
+            }
+            bulkBar.classList.toggle("hidden", allDeckQuizzes.length === 0);
+            document.getElementById("btn-toggle-sel-quizzes").innerText = quizSelectMode ? "✖️ Отмена" : "☑️ Выбрать несколько";
+            document.getElementById("btn-sel-all-quizzes").classList.toggle("hidden", !quizSelectMode);
+            const delBtn = document.getElementById("btn-del-sel-quizzes");
+            delBtn.classList.toggle("hidden", !quizSelectMode || selectedQuizIds.size === 0);
+            delBtn.innerText = `🗑️ Удалить (${selectedQuizIds.size})`;
+
             if (allDeckQuizzes.length === 0) {
                 list.innerHTML = "<p style='color:var(--hint); text-align:center;'>Тестов пока нет</p>";
                 return;
             }
-            list.innerHTML = "<p style='font-size:13px; color:var(--hint);'>Вопросы в разделе:</p>" + allDeckQuizzes.map((q, i) => `
-            <div class="manage-card" style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
-                <span style="font-size:14px;">${i + 1}. ${escapeHtml(q.question)}</span>
-                <button class="icon-btn" style="color:var(--danger)" onclick="deleteQuizItem(${q.id})">🗑️</button>
-            </div>
-        `).join("");
+            list.innerHTML = "<p style='font-size:13px; color:var(--hint);'>Вопросы в разделе:</p>" + allDeckQuizzes.map((q, i) => {
+                const checked = selectedQuizIds.has(q.id);
+                return `
+                <div class="manage-card" ${quizSelectMode ? `onclick="toggleQuizSelection(${q.id})" style="cursor:pointer; border: 2px solid ${checked ? 'var(--btn)' : 'transparent'};"` : ''} style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <div style="display:flex; align-items:center; gap:10px; flex:1; min-width:0;">
+                        ${quizSelectMode ? `<input type="checkbox" ${checked ? 'checked' : ''} style="width:20px; height:20px; margin:0; flex-shrink:0; pointer-events:none;">` : ''}
+                        <span style="font-size:14px;">${i + 1}. ${escapeHtml(q.question)}</span>
+                    </div>
+                    ${!quizSelectMode ? `<button class="icon-btn" style="color:var(--danger)" onclick="deleteQuizItem(${q.id})">🗑️</button>` : ''}
+                </div>
+            `;
+            }).join("");
         }
+
 
 
         async function deleteQuizItem(id) {
