@@ -207,14 +207,30 @@
         /* Переключатель вкладок внутри раздела */
 
         .tabs {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
+            display: flex;
+            align-items: center;
             gap: 4px;
             margin-bottom: 14px;
             background: var(--sec-bg);
             padding: 4px;
             border-radius: 12px;
         }
+
+        .tabs .tab {
+            flex: 1;
+        }
+
+        .tab-add-btn {
+            padding: 8px 12px;
+            border-radius: 9px;
+            font-size: 13px;
+            font-weight: 700;
+            cursor: pointer;
+            color: var(--btn);
+            background: var(--bg);
+            flex-shrink: 0;
+        }
+
 
         .quiz-opt {
             background: var(--bg);
@@ -577,18 +593,42 @@
 
         <div id="deck-tabs-bar" class="tabs">
             <div id="tab-learn" class="tab active" onclick="switchDeckTab('learn')">Прогресс</div>
-            <div id="tab-quiz" class="tab" onclick="switchDeckTab('quiz')">Тесты (<span id="quiz-count-tab">0</span>)
-            </div>
-            <div id="tab-notes" class="tab" onclick="switchDeckTab('notes')">Файлы (<span id="notes-count-tab">0</span>)
-            </div>
-            <div id="tab-manage" class="tab" onclick="switchDeckTab('manage')">Карточки (<span
+            <div id="tab-manage" class="tab hidden" onclick="switchDeckTab('manage')">Карточки (<span
                     id="cards-count-tab">0</span>)</div>
+            <div id="tab-quiz" class="tab hidden" onclick="switchDeckTab('quiz')">Тесты (<span
+                    id="quiz-count-tab">0</span>)
+            </div>
+            <div id="tab-notes" class="tab hidden" onclick="switchDeckTab('notes')">Файлы (<span
+                    id="notes-count-tab">0</span>)
+            </div>
+            <div id="tab-add-module" class="tab-add-btn hidden" onclick="toggleBox('add-module-menu')">+</div>
+        </div>
+
+        <div id="add-module-menu" class="hidden"
+            style="background:var(--sec-bg); padding:10px; border-radius:12px; margin-bottom:14px;">
+            <div style="font-size:12px; color:var(--hint); margin-bottom:6px; text-align:center;">Добавить в этот
+                раздел:</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                <button id="btn-enable-manage" class="btn btn-sec" style="flex:1; margin-top:0; padding:8px;"
+                    onclick="enableDeckModule('manage')">🗂 Карточки</button>
+                <button id="btn-enable-quiz" class="btn btn-sec" style="flex:1; margin-top:0; padding:8px;"
+                    onclick="enableDeckModule('quiz')">📝 Тесты</button>
+                <button id="btn-enable-notes" class="btn btn-sec" style="flex:1; margin-top:0; padding:8px;"
+                    onclick="enableDeckModule('notes')">📄 Файлы</button>
+            </div>
         </div>
 
 
         <!-- ВКЛАДКА 1: ПРОГРЕСС РАЗДЕЛА -->
         <div id="panel-learn">
-            <div class="stat-card">
+            <div id="empty-deck-onboarding" class="hidden" style="text-align:center; padding:18px 0;">
+                <p style="color:var(--hint); margin-bottom:14px;">Раздел пока пуст. Выберите, чем его наполнить:</p>
+                <button class="btn" onclick="enableDeckModule('manage')">🗂 Добавить карточки</button>
+                <button class="btn btn-sec" onclick="enableDeckModule('quiz')">📝 Добавить тесты</button>
+                <button class="btn btn-sec" onclick="enableDeckModule('notes')">📄 Добавить файлы (.md)</button>
+            </div>
+
+            <div id="stat-card-cards" class="stat-card">
                 <div class="stat-header">
                     <span>🗂 Карточки</span>
                     <span id="stat-cards-pct">0%</span>
@@ -601,7 +641,7 @@
                     →</button>
             </div>
 
-            <div class="stat-card">
+            <div id="stat-card-quiz" class="stat-card">
                 <div class="stat-header">
                     <span>📝 Тесты</span>
                     <span id="stat-quiz-pct">0%</span>
@@ -613,10 +653,12 @@
                 <button class="btn" style="margin-top:12px;" onclick="switchDeckTab('quiz')">Перейти к тестам →</button>
 
             </div>
-            <button class="btn btn-danger" style="margin-top:8px;" onclick="confirmResetDeckProgress()">🗑 Сбросить
+            <button id="btn-reset-progress" class="btn btn-danger" style="margin-top:8px;"
+                onclick="confirmResetDeckProgress()">🗑 Сбросить
                 прогресс раздела</button>
 
         </div>
+
 
 
         <!-- ВКЛАДКА 2: СПИСОК И РЕДАКТИРОВАНИЕ КАРТОЧЕК -->
@@ -1107,9 +1149,13 @@
             document.getElementById("add-card-section").classList.toggle("hidden", !curDeck.isOwner);
             document.getElementById("add-quiz-section").classList.toggle("hidden", !curDeck.isOwner);
 
+            forcedModules = new Set();
+            document.getElementById("add-module-menu").classList.add("hidden");
+
             switchDeckTab("learn");
             await refreshDeckData();
         }
+
 
         async function openSphereMix() {
             const mixCards = await apiRequest(`/api/study/sphere/${curSphere.id}`);
@@ -1208,7 +1254,43 @@
             }
         }
 
+        let forcedModules = new Set();
+
+        function updateDeckTabsVisibility() {
+            if (curDeck.isMix) return;
+
+            const showManage = allDeckCards.length > 0 || forcedModules.has("manage");
+            const showQuiz = allDeckQuizzes.length > 0 || forcedModules.has("quiz");
+            const showNotes = allDeckNotes.length > 0 || forcedModules.has("notes");
+
+            document.getElementById("tab-manage").classList.toggle("hidden", !showManage);
+            document.getElementById("tab-quiz").classList.toggle("hidden", !showQuiz);
+            document.getElementById("tab-notes").classList.toggle("hidden", !showNotes);
+
+            // Кнопки внутри выпадающего меню "+" (показываем только ещё не добавленные модули)
+            document.getElementById("btn-enable-manage").classList.toggle("hidden", showManage);
+            document.getElementById("btn-enable-quiz").classList.toggle("hidden", showQuiz);
+            document.getElementById("btn-enable-notes").classList.toggle("hidden", showNotes);
+
+            const hasHiddenModules = curDeck.isOwner && (!showManage || !showQuiz || !showNotes);
+            const isCompletelyEmpty = !showManage && !showQuiz && !showNotes;
+
+            document.getElementById("tab-add-module").classList.toggle("hidden", !hasHiddenModules || isCompletelyEmpty);
+            document.getElementById("empty-deck-onboarding").classList.toggle("hidden", !isCompletelyEmpty || !curDeck.isOwner);
+            document.getElementById("btn-reset-progress").classList.toggle("hidden", allDeckCards.length === 0 && allDeckQuizzes.length === 0);
+        }
+
+        function enableDeckModule(mod) {
+            forcedModules.add(mod);
+            document.getElementById("add-module-menu").classList.add("hidden");
+            updateDeckTabsVisibility();
+            switchDeckTab(mod);
+        }
+
         function renderDeckStats(stats) {
+            document.getElementById("stat-card-cards").classList.toggle("hidden", stats.total_cards === 0);
+            document.getElementById("stat-card-quiz").classList.toggle("hidden", stats.total_quizzes === 0);
+
             const cardsPct = stats.total_cards > 0 ? Math.round((stats.studied_cards / stats.total_cards) * 100) : 0;
             document.getElementById("stat-cards-pct").innerText = `${cardsPct}%`;
             document.getElementById("stat-cards-text").innerText =
@@ -1225,7 +1307,9 @@
                 document.getElementById("btn-practice-all").classList.remove("hidden");
             }
 
+            updateDeckTabsVisibility();
         }
+
 
         function confirmResetDeckProgress() {
             tg.showConfirm(`Сбросить весь прогресс по карточкам и тестам в разделе «${curDeck.title}»?`, async (ok) => {
